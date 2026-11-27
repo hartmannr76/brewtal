@@ -11,7 +11,21 @@ lv_display_t * LvglPort::begin(hal::DisplayPanel & panel, void * buf1, void * bu
     lv_display_set_flush_cb(disp_, flushCb);
     lv_display_set_buffers(disp_, buf1, buf2, static_cast<uint32_t>(bytes), LV_DISPLAY_RENDER_MODE_PARTIAL);
     if(refresh_ms) lv_timer_set_period(lv_display_get_refr_timer(disp_), refresh_ms);
+    if(panel.flushAlign() > 1) lv_display_add_event_cb(disp_, roundCb, LV_EVENT_INVALIDATE_AREA, this);
     return disp_;
+}
+
+/* Rounds every invalidated area out to the panel's alignment (x1/y1 down, x2/y2 up to the
+ * last pixel of an aligned block), so each flushed strip starts and ends where it must. */
+void LvglPort::roundCb(lv_event_t * e)
+{
+    auto * self = static_cast<LvglPort *>(lv_event_get_user_data(e));
+    auto * a = static_cast<lv_area_t *>(lv_event_get_param(e));
+    const int32_t n = self->panel_->flushAlign();
+    a->x1 -= a->x1 % n;
+    a->y1 -= a->y1 % n;
+    a->x2 += n - 1 - a->x2 % n;
+    a->y2 += n - 1 - a->y2 % n;
 }
 
 void LvglPort::flushDone(void * ctx)

@@ -1,5 +1,6 @@
 /* Portable chip drivers against a fake I2C bus. */
 #include "brew/drivers/chips/cst8xx.h"
+#include "brew/drivers/chips/cst92xx.h"
 #include "brew/drivers/chips/mcp23008.h"
 #include "brew/drivers/chips/pcf8574.h"
 #include "minitest.h"
@@ -100,4 +101,67 @@ TEST(cst8xx_reads_and_transforms)
     bus.regs[0x15][0x02] = { 0 };
     CHECK(t.read(p));
     CHECK(!p.pressed);
+}
+
+namespace {
+/* CST92xx: one 10-byte report at 16-bit register 0xD000; records what was written. */
+struct Cst92Bus final : hal::I2cBus {
+    std::vector<uint8_t> report = std::vector<uint8_t>(10, 0);
+    std::vector<std::vector<uint8_t>> writes;
+    std::vector<uint8_t> lastReg;
+    bool fail = false;
+    bool write(uint8_t, const uint8_t * d, size_t n) override
+    {
+        writes.push_back(std::vector<uint8_t>(d, d + n));
+        return !fail;
+    }
+    bool writeRead(uint8_t a, const uint8_t * w, size_t wn, uint8_t * r, size_t rn) override
+    {
+        if(fail || a != 0x5A) return false;
+        lastReg.assign(w, w + wn);
+        for(size_t i = 0; i < rn; i++) r[i] = i < report.size() ? report[i] : 0;
+        return true;
+    }
+    bool read(uint8_t, uint8_t *, size_t) override { return false; }
+    bool probe(uint8_t a) override { return !fail && a == 0x5A; }
+    void lock() override {}
+    void unlock() override {}
+};
+}  // namespace
+
+TEST(cst92xx_reads_acks_and_transforms)
+{
+    Cst92Bus bus;
+    Cst92xxTouch::Config cfg;
+    cfg.mirror_x = true;
+    cfg.mirror_y = true;
+    Cst92xxTouch t(bus, cfg);
+    CHECK(t.begin());
+
+    /* finger down at x = 0x12C (300), y = 0x0A5 (165) */
+    bus.report = { 0x06, 0x12, 0x0A, 0xC5, 0x00, 0x01, 0xAB, 0, 0, 0 };
+    hal::TouchPoint p;
+    CHECK(t.read(p));
+    CHECK(bus.lastReg == (std::vector<uint8_t>{ 0xD0, 0x00 }));
+    CHECK(bus.writes.back() == (std::vector<uint8_t>{ 0xD0, 0x00, 0xAB }));
+    CHECK(p.pressed);
+    CHECK_EQ(p.x, static_cast<int16_t>(466 - 1 - 300));
+    CHECK_EQ(p.y, static_cast<int16_t>(466 - 1 - 165));
+
+    /* no check byte: not a sample, the last point stands */
+    bus.report[6] = 0x00;
+    CHECK(!t.read(p));
+    CHECK(p.pressed);
+
+    /* lifted: count 0, or a status other than "down" */
+    bus.report = { 0x00, 0, 0, 0, 0, 0x00, 0xAB, 0, 0, 0 };
+    CHECK(t.read(p));
+    CHECK(!p.pressed);
+    bus.report = { 0x07, 0x12, 0x0A, 0xC5, 0, 0x01, 0xAB, 0, 0, 0 };
+    CHECK(t.read(p));
+    CHECK(!p.pressed);
+
+    bus.fail = true;
+    CHECK(!t.read(p));
+    CHECK(!t.begin());
 }

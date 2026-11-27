@@ -37,6 +37,11 @@ public:
     /** Hints for the LVGL port: render buffer height and where to allocate it. */
     virtual uint16_t drawBufferLines() const { return 40; }
     virtual uint32_t drawBufferCaps() const = 0;   // heap_caps flags on ESP; ignored on host
+
+    /** Flushed areas must start on a multiple of this (x1, y1) and span a multiple of it
+     *  (width, height). Some AMOLED controllers (CO5300) need 2. The LVGL port rounds dirty
+     *  areas out to it; drawBufferLines() must then be a multiple of it too. */
+    virtual uint8_t flushAlign() const { return 1; }
 };
 
 class Backlight {

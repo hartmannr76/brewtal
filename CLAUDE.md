@@ -17,7 +17,7 @@ lib/drivers/interfaces  driver interfaces only (DisplayPanel, Touch, Encoder, Di
 lib/core                portable logic: Controller, ControlLaw, OutputGuard, History, KnobInput/TouchTracker,
                         codec, framing, LocalBus, remote proxies, FakePlant. Includes only std + interfaces.
 lib/drivers/chips       portable chip drivers on interface buses, one file per chip (pcf8574, mcp23008,
-                        cst8xx). Host-testable.
+                        cst8xx, cst92xx). Host-testable.
 lib/drivers/esp32       ESP-IDF drivers, one file per peripheral or part (i2c, gpio, pcnt_encoder,
                         ledc_backlight, rgb_panel, qspi_panel, st7701, uart, nvs_settings, ds18b20, wifi,
                         http_server, udp_responder, sntp_clock) + task.h
@@ -106,7 +106,7 @@ Measure, don't guess: `tools/device_bench.py` (below) reports px repainted per f
 - Web harness: `powershell -File tools/web.ps1 -NoOpen`, then
   `node sim/harness/web_smoke.js sim/build-web-480/web/brew_web.js`.
 - Firmware: `pio run -e crowpanel21` (also `crowpanel21_demo`, `crowpanel21_display`, `controller_devkit`,
-  `controller_devkit_demo`, `waveshare_knob18`). `*_demo` = simulated fermenter instead of the probe; the dial
+  `controller_devkit_demo`, `waveshare_knob18`, `waveshare_amoled175`, `waveshare_amoled175_demo`). `*_demo` = simulated fermenter instead of the probe; the dial
   says DEMO. A real build with no `PROBE_PIN` runs with no reading (outputs off, dial shows NO READING).
 - On the device: `pio run -e crowpanel21 -t upload --upload-port COMn`, then `tools/device_log.py COMn` (run
   with the pioarduino penv Python) resets the board and saves its serial log. Startup logs each stage with

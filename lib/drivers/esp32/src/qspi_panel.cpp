@@ -103,10 +103,11 @@ void EspQspiPanel::flush(const hal::Area & a, uint16_t * px, FlushDone done, voi
     const size_t n = static_cast<size_t>(a.x2 - a.x1 + 1) * static_cast<size_t>(a.y2 - a.y1 + 1);
     for(size_t i = 0; i < n; i++) px[i] = static_cast<uint16_t>((px[i] << 8) | (px[i] >> 8));   // big-endian on the wire
 
-    const uint8_t caset[4] = { static_cast<uint8_t>(a.x1 >> 8), static_cast<uint8_t>(a.x1),
-                               static_cast<uint8_t>(a.x2 >> 8), static_cast<uint8_t>(a.x2) };
-    const uint8_t raset[4] = { static_cast<uint8_t>(a.y1 >> 8), static_cast<uint8_t>(a.y1),
-                               static_cast<uint8_t>(a.y2 >> 8), static_cast<uint8_t>(a.y2) };
+    const int x1 = a.x1 + cfg_.x_gap, x2 = a.x2 + cfg_.x_gap, y1 = a.y1 + cfg_.y_gap, y2 = a.y2 + cfg_.y_gap;
+    const uint8_t caset[4] = { static_cast<uint8_t>(x1 >> 8), static_cast<uint8_t>(x1),
+                               static_cast<uint8_t>(x2 >> 8), static_cast<uint8_t>(x2) };
+    const uint8_t raset[4] = { static_cast<uint8_t>(y1 >> 8), static_cast<uint8_t>(y1),
+                               static_cast<uint8_t>(y2 >> 8), static_cast<uint8_t>(y2) };
     param(0x2A, caset, 4);
     param(0x2B, raset, 4);
     done_ = done;

@@ -1,0 +1,10 @@
+{
+  "name": "brewdial-fonts-466",
+  "version": "1.0.0",
+  "description": "Generated fonts for a 466px panel (tools/gen_fonts.sh 466). List exactly one lib/fonts/<size> in an env's lib_deps.",
+  "frameworks": "*",
+  "platforms": "*",
+  "build": {
+    "srcDir": "src"
+  }
+}

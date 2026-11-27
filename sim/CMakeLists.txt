@@ -15,7 +15,7 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(ROOT ${CMAKE_CURRENT_SOURCE_DIR}/..)
 
-# Panel diameter: 480 = Elecrow CrowPanel 2.1", 360 = Waveshare 1.8" knob
+# Panel diameter: 480 = Elecrow CrowPanel 2.1", 466 = Waveshare AMOLED 1.75", 360 = Waveshare 1.8" knob
 set(BREW_DISP_SIZE 480 CACHE STRING "Round panel diameter in px (needs lib/fonts/<size>)")
 add_compile_definitions(BREW_UI_DISP_SIZE=${BREW_DISP_SIZE})
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)

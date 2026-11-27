@@ -28,6 +28,7 @@ public:
 private:
     static void flushCb(lv_display_t * d, const lv_area_t * a, uint8_t * px);
     static void flushDone(void * ctx);
+    static void roundCb(lv_event_t * e);
     static void touchCb(lv_indev_t * indev, lv_indev_data_t * data);
 
     hal::DisplayPanel * panel_ = nullptr;
