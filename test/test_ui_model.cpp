@@ -175,13 +175,13 @@ TEST(ui_model_menu_navigation_and_choices)
     uint32_t ch = brew_model_press(&m);          // home -> menu
     CHECK(m.view == BREW_VIEW_LIST && m.list == BREW_LIST_MENU);
     CHECK(ch & BREW_CH_VIEW);
-    CHECK_EQ(brew_model_list_count(&m), 5);
+    CHECK_EQ(brew_model_list_count(&m), 6);
     CHECK(row(m, 0) == "Ferment" && row(m, 1) == "Cold crash" && row(m, 2) == "Pause" &&
-          row(m, 3) == "Settings" && row(m, 4) == "Previous");
+          row(m, 3) == "Profile = Constant" && row(m, 4) == "Settings" && row(m, 5) == "Previous");
     CHECK_EQ(brew_model_encoder(&m, -1), 0u);    // already at the top: nothing moves
     CHECK_EQ(brew_model_encoder(&m, 1), static_cast<uint32_t>(BREW_CH_MENU_MOVE));
     brew_model_encoder(&m, 99);
-    CHECK_EQ(m.list_idx, 4);                      // Previous
+    CHECK_EQ(m.list_idx, 5);                      // Previous
     brew_model_press(&m);
     CHECK(m.view == BREW_VIEW_HOME);
 
@@ -310,6 +310,8 @@ TEST(ui_model_key_hints_say_what_the_keys_do)
     CHECK(hint() == "Start");                    // Cold crash
     brew_model_encoder(&m, 1);
     CHECK(hint() == "Pause");
+    brew_model_encoder(&m, 1);
+    CHECK(hint() == "Open");                     // Profile
     brew_model_encoder(&m, 1);
     CHECK(hint() == "Open");                     // Settings
     brew_model_encoder(&m, 1);
@@ -602,30 +604,46 @@ TEST(ui_model_profile_list_and_brewfather_import)
     m.cbs = cbs_for(c);
     brew_model_set_batch(&m, "Manual", 6);
     brew_model_press(&m);
-    go(m, "Settings");
+    go(m, "Profile");                            // on the menu itself, not in Settings
     brew_model_press(&m);
-    CHECK(row(m, 4) == "Profile = Constant");
-    go(m, "Profile");
-    brew_model_press(&m);
+    CHECK(m.list == BREW_LIST_PROFILE);
+    CHECK_EQ(brew_model_list_count(&m), 3);      // Constant, Schedule, Previous
     brew_list_item_t it;
     brew_model_list_item(&m, 0, &it);
-    CHECK(std::string(it.label) == "Constant" && it.mark == BREW_MARK_CHOSEN);
-    CHECK(row(m, 3) == "Restart day count = Day 6");
-    go(m, "Restart");
+    CHECK(std::string(it.label) == "Constant" && it.mark == BREW_MARK_CHOSEN && it.opens);
+    brew_model_list_item(&m, 1, &it);
+    CHECK(std::string(it.label) == "Schedule" && it.mark == BREW_MARK_NONE && it.opens);
+    char note[64];
+
+    /* Constant, running: its page has the day count (it means nothing for a schedule) */
+    brew_model_press(&m);
+    CHECK(m.list == BREW_LIST_CONSTANT);
+    CHECK(std::string(brew_model_list_title(&m)) == "CONSTANT");
+    brew_model_list_note(&m, note, sizeof(note));
+    CHECK_EQ(std::string(note), std::string("Running \xC2\xB7 turn the dial to set it"));
+    CHECK_EQ(brew_model_list_count(&m), 2);      // Restart day count, Previous: no Run, it's running
+    CHECK(row(m, 0) == "Restart day count = Day 6");
     brew_model_press(&m);
     CHECK_EQ(c.day_resets, 1);
-    CHECK(row(m, 3) == "Restart day count = Day 1");
+    CHECK(row(m, 0) == "Restart day count = Day 1");
     CHECK(m.view == BREW_VIEW_LIST);             // stays on the list
-    go(m, "Brewfather");
+    go(m, "Previous");
+    brew_model_press(&m);
+    CHECK(m.list == BREW_LIST_PROFILE && m.list_idx == 0);
+
+    /* Schedule › From Brewfather, not set up */
+    go(m, "Schedule");
+    brew_model_press(&m);
+    CHECK(row(m, 0) == "Add step" && row(m, 1) == "From Brewfather = set up" && row(m, 2) == "Previous");
+    go(m, "From Brewfather");
     brew_model_press(&m);
     CHECK(m.list == BREW_LIST_BREWFATHER);
     CHECK(std::string(brew_model_list_title(&m)) == "BREWFATHER");
-    char note[64];
     brew_model_list_note(&m, note, sizeof(note));
-    CHECK(std::string(note) == "Set up in Settings \xC2\xBB Brewfather");
+    CHECK(std::string(note) == "Set up Brewfather in Settings");
     CHECK_EQ(brew_model_list_count(&m), 1);      // just Previous
-    brew_model_press(&m);                        // Previous
-    CHECK(m.list == BREW_LIST_PROFILE && m.list_idx == 2);
+    brew_model_press(&m);                        // Previous: back on its row
+    CHECK(m.list == BREW_LIST_SCHEDULE && m.list_idx == 1);
 
     /* connected, two Fermenting batches */
     brew_bf_t bf = {};
@@ -636,7 +654,7 @@ TEST(ui_model_profile_list_and_brewfather_import)
     bf.batches[1] = "#19 Lager";
     bf.today_day = bf.today_step = -1;
     brew_model_set_brewfather(&m, &bf);
-    CHECK(row(m, 2) == "Brewfather = 2 batches");
+    CHECK(row(m, 1) == "From Brewfather = 2 batches");
     brew_model_press(&m);
     CHECK(row(m, 0) == "#18 Pale Ale" && row(m, 1) == "#19 Lager" && row(m, 2) == "Refresh");
     brew_model_list_note(&m, note, sizeof(note));
@@ -667,10 +685,10 @@ TEST(ui_model_profile_list_and_brewfather_import)
     brew_list_item_t st;
     brew_model_list_item(&m, 0, &st);
     CHECK(st.mark == BREW_MARK_ACTIVE);         // today's step
-    CHECK(row(m, 2) == "Run this profile");
+    CHECK(row(m, 2) == "Replace steps and run");  // it overwrites the dial's schedule
     brew_model_list_note(&m, note, sizeof(note));
     CHECK(std::string(note) == "Day 3 today \xC2\xB7 step 1 of 2");
-    go(m, "Run this");
+    go(m, "Replace");
     brew_model_press(&m);
     CHECK_EQ(c.bf_runs, 1);
     CHECK(m.view == BREW_VIEW_HOME);
@@ -679,16 +697,16 @@ TEST(ui_model_profile_list_and_brewfather_import)
     bf.preview_total = 11;
     brew_model_set_brewfather(&m, &bf);
     brew_model_press(&m);
-    go(m, "Settings");
-    brew_model_press(&m);
     go(m, "Profile");
     brew_model_press(&m);
-    go(m, "Brewfather");
+    go(m, "Schedule");
+    brew_model_press(&m);
+    go(m, "From Brewfather");
     brew_model_press(&m);
     go(m, "#19 Lager");
     brew_model_press(&m);
     brew_model_set_brewfather(&m, &bf);
-    go(m, "Run this");
+    go(m, "Replace");
     brew_model_press(&m);
     CHECK(m.list == BREW_LIST_BF_NOTICE);
     CHECK_EQ(c.bf_runs, 1);
@@ -708,28 +726,46 @@ TEST(ui_model_profile_list_and_brewfather_import)
     bf.log = BREW_BF_LOG_NOT_ATTACHED;
     brew_model_set_brewfather(&m, &bf);
     brew_model_press(&m);
-    go(m, "Settings");
-    brew_model_press(&m);
     go(m, "Profile");
     brew_model_press(&m);
-    go(m, "Brewfather");
+    go(m, "Schedule");
+    brew_model_press(&m);
+    go(m, "From Brewfather");
     brew_model_press(&m);
     brew_model_list_item(&m, 0, &it);
     CHECK(it.mark == BREW_MARK_NONE);
     brew_model_list_item(&m, 1, &it);
     CHECK(it.mark == BREW_MARK_ACTIVE);
     brew_model_list_note(&m, note, sizeof(note));
-    CHECK_EQ(std::string(note), std::string("Attach BrewDialCB50 to this batch\nin Brewfather to log"));
+    CHECK_EQ(std::string(note), std::string("Attach BrewDialCB50 to log"));   // notes are one line
     bf.log = BREW_BF_LOG_ATTACHED;
     bf.last_log_min = 12;
     brew_model_set_brewfather(&m, &bf);
     brew_model_list_note(&m, note, sizeof(note));
-    CHECK_EQ(std::string(note), std::string("Logging \xC2\xB7 last reading 12 min ago"));
+    CHECK_EQ(std::string(note), std::string("Logged 12 min ago"));
     bf.log = BREW_BF_LOG_ELSEWHERE;
     bf.elsewhere = "#18 Pale Ale";
     brew_model_set_brewfather(&m, &bf);
     brew_model_list_note(&m, note, sizeof(note));
-    CHECK_EQ(std::string(note), std::string("Not logging: BrewDialCB50 is\nattached to #18 Pale Ale"));
+    CHECK_EQ(std::string(note), std::string("Not logging: attached to #18"));
+    bf.elsewhere = "Pale Ale";                   // no batch number
+    brew_model_set_brewfather(&m, &bf);
+    brew_model_list_note(&m, note, sizeof(note));
+    CHECK_EQ(std::string(note), std::string("Not logging: on another batch"));
+
+    /* the controller runs the imported steps: Schedule is back on its From Brewfather row */
+    brew_schedule_t s = {};
+    s.profile = BREW_PROFILE_SCHEDULE;
+    s.nsteps = 2;
+    s.steps[0] = { 50.0f, 0, 14 * 24 };
+    s.steps[1] = { 34.0f, 48, 21 * 24 };
+    brew_model_set_schedule(&m, &s);
+    go(m, "Previous");
+    brew_model_press(&m);
+    CHECK(m.list == BREW_LIST_SCHEDULE && m.list_idx == 3);   // on From Brewfather, after 2 steps and Add step
+    brew_model_list_note(&m, note, sizeof(note));
+    CHECK_EQ(std::string(note), std::string("Running \xC2\xB7 step 1 of 2"));
+    CHECK_EQ(row(m, 4), std::string("Previous"));   // running: no Run row
 }
 
 TEST(ui_model_brewfather_account_shows_a_qr_code)
@@ -796,8 +832,6 @@ TEST(ui_model_schedule_lists_editors_and_home_text)
     m.cbs = cbs_for(c);
     brew_model_set_mode(&m, BREW_MODE_CRASH, false);
     brew_model_press(&m);
-    go(m, "Settings");
-    brew_model_press(&m);
     go(m, "Profile");
     brew_model_press(&m);
     go(m, "Schedule");
@@ -805,8 +839,8 @@ TEST(ui_model_schedule_lists_editors_and_home_text)
     CHECK(m.list == BREW_LIST_SCHEDULE);
     char note[64];
     brew_model_list_note(&m, note, sizeof(note));
-    CHECK_EQ(std::string(note), std::string("No steps yet"));   // empty at first: nothing to use yet
-    CHECK(row(m, 0) == "Add step" && row(m, 1) == "Previous");
+    CHECK_EQ(std::string(note), std::string("No steps yet"));   // empty at first: nothing to run yet
+    CHECK(row(m, 0) == "Add step" && row(m, 2) == "Previous");   // Add step, From Brewfather, Previous
     brew_model_press(&m);                        // Add step: at today's Ferment target, 3 days
     CHECK(m.list == BREW_LIST_STEP && m.step_sel == 0);
     CHECK_EQ(c.last_step, 0);
@@ -828,7 +862,8 @@ TEST(ui_model_schedule_lists_editors_and_home_text)
     CHECK_EQ(std::string(note), std::string("2 steps \xC2\xB7 8 d"));
     CHECK_EQ(row(m, 0), std::string("1 \xC2\xB7 66.0\xC2\xB0" "F = 4 d"));
     CHECK_EQ(row(m, 1), std::string("2 \xC2\xB7 70.0\xC2\xB0" "F = ramp 1 d, 3 d"));
-    CHECK(row(m, 2) == "Add step" && row(m, 3) == "Use this schedule" && row(m, 4) == "Previous");
+    CHECK(row(m, 2) == "Add step" && row(m, 3) == "From Brewfather = set up" && row(m, 4) == "Run this schedule" &&
+          row(m, 5) == "Previous");
 
     /* edit step 2: 68 F, a 2-day ramp, a 5-day hold */
     go(m, "2 ");
@@ -885,8 +920,8 @@ TEST(ui_model_schedule_lists_editors_and_home_text)
     brew_model_set_schedule(&m, &one);
     CHECK_NEAR(m.sched.steps[0].temp_f, 68.0, 0.01);         // what was step 2 moved up
 
-    /* use it: a schedule runs as Ferment */
-    go(m, "Use");
+    /* run it: a schedule runs as Ferment */
+    go(m, "Run this");
     brew_model_press(&m);
     CHECK_EQ(c.profiles, 1);
     CHECK(c.profile == BREW_PROFILE_SCHEDULE);
@@ -917,18 +952,33 @@ TEST(ui_model_schedule_lists_editors_and_home_text)
     s.override_on = false;
     brew_model_set_schedule(&m, &s);
 
-    /* the Profile list shows it chosen, and Constant goes back */
+    /* the Profile list shows it chosen; Schedule has no Run while it runs */
     brew_model_press(&m);
-    go(m, "Settings");
-    brew_model_press(&m);
-    CHECK(row(m, 4) == "Profile = Schedule");
+    CHECK(row(m, 3) == "Profile = Schedule");
     go(m, "Profile");
     brew_model_press(&m);
     brew_list_item_t it;
     brew_model_list_item(&m, 1, &it);
     CHECK(it.mark == BREW_MARK_CHOSEN);
-    brew_model_press(&m);                        // Constant (row 0)
+    CHECK(row(m, 1) == "Schedule = 2 steps");
+    go(m, "Schedule");
+    brew_model_press(&m);
+    for(int i = 0; i < brew_model_list_count(&m); i++) CHECK(row(m, i).rfind("Run", 0) != 0);
+    go(m, "Previous");
+    brew_model_press(&m);
+
+    /* stopping it is running Constant: opening its page changes nothing, Run constant does */
+    go(m, "Constant");
+    brew_model_press(&m);
+    CHECK(m.list == BREW_LIST_CONSTANT);
+    CHECK_EQ(c.profiles, 1);
+    brew_model_list_note(&m, note, sizeof(note));
+    CHECK_EQ(std::string(note), std::string("Holds one target, set on the dial"));
+    CHECK(row(m, 0) == "Run constant" && row(m, 1) == "Previous");   // no day count while a schedule runs
+    CHECK_EQ(std::string(brew_model_press_hint(&m)), std::string("Run"));
+    brew_model_press(&m);
     CHECK(c.profile == BREW_PROFILE_CONSTANT);
     CHECK(m.sched.profile == BREW_PROFILE_CONSTANT);
+    CHECK(m.view == BREW_VIEW_HOME);
 }
 

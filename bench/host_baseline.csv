@@ -23,12 +23,12 @@ spin,frames,43
 spin,max_ms,208.4
 spin,px_per_frame,153363
 spin,rendered_px_per_frame,24274
-menu,avg_ms,31.3
-menu,fps,20.6
-menu,frames,72
+menu,avg_ms,38.8
+menu,fps,18.6
+menu,frames,65
 menu,max_ms,208.4
-menu,px_per_frame,230254
-menu,rendered_px_per_frame,27309
+menu,px_per_frame,286172
+menu,rendered_px_per_frame,35813
 full_redraw,avg_ms,208.4
 full_redraw,fps,4.7
 full_redraw,frames,14

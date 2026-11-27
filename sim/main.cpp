@@ -120,10 +120,12 @@ void press() { bridge.handle(InputEvent::press()); }
 /* Turn to a row by its label, so the script doesn't break when a list gains rows. */
 void go(const char * label)
 {
-    if(!brew_ui_go(label)) {
+    int d = 0;
+    if(!brew_ui_turns_to(label, &d)) {
         std::fprintf(stderr, "brew_sim: no \"%s\" row here; the script is out of date\n", label);
         std::exit(1);
     }
+    if(d) turn(d);
 }
 /* Go to a row and press it. */
 void pick(const char * label, uint32_t settle_ms = 500)

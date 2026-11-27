@@ -4,6 +4,7 @@
  * exact same entry points.
  */
 #include "harness.h"
+#include "brew_ui.h"
 
 #include <cstring>
 #include <string>
@@ -35,6 +36,12 @@ BD_API uint32_t bd_frame_count() { return H->frameCount(); }
 
 /* display side */
 BD_API void bd_turn(int detents) { H->turn(detents); }
+/* detents to the open list's row whose label starts with `label`; -9999 if there's none */
+BD_API int bd_turns_to(const char * label)
+{
+    int d = 0;
+    return brew_ui_turns_to(label, &d) ? d : -9999;
+}
 BD_API void bd_counts(int counts) { H->encoderCounts(counts); }
 BD_API void bd_button(int down) { H->button(down != 0); }
 BD_API void bd_click() { H->click(); }

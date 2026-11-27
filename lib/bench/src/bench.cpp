@@ -160,16 +160,17 @@ void Bench::step(uint32_t now)
         case SettleSpin:   /* the adjusted target commits (BREW_COMMIT_MS) and the screen calms down */
             if(t >= 3500) finish(now);
             break;
-        case Menu:   /* open, walk down to Previous, close: two view fades and four moves */
+        case Menu:   /* open, walk down to Previous, close: two view fades and five moves (Ferment, Cold
+                        crash, Pause, Profile, Settings, Previous: a new menu row needs one more here) */
             if(acts_ == 0) {
                 ui_.handle(InputEvent::press());
                 acts_++;
             }
-            else if(acts_ < 5 && t >= 1000 + static_cast<uint32_t>(acts_ - 1) * kStepMs) {
+            else if(acts_ < 6 && t >= 1000 + static_cast<uint32_t>(acts_ - 1) * kStepMs) {
                 ui_.handle(InputEvent::rotate(1));
                 acts_++;
             }
-            else if(acts_ == 5 && t >= 2500) {
+            else if(acts_ == 6 && t >= 2500) {
                 ui_.handle(InputEvent::press());
                 acts_++;
             }

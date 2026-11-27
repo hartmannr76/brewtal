@@ -46,18 +46,19 @@ typedef enum {
 typedef enum { BREW_VIEW_HOME, BREW_VIEW_LIST, BREW_VIEW_EDIT, BREW_VIEW_WIFI } brew_view_t;
 
 typedef enum {
-    BREW_LIST_MENU,        /* Ferment, Cold crash, Pause, Settings, Previous */
-    BREW_LIST_SETTINGS,    /* Units, WiFi, Heat, Cool, Profile, Brewfather, Previous */
+    BREW_LIST_MENU,        /* Ferment, Cold crash, Pause, Profile, Settings, Previous */
+    BREW_LIST_SETTINGS,    /* Units, WiFi, Heat, Cool, Brewfather (the account), Previous */
     BREW_LIST_WIFI,
     BREW_LIST_HEAT,
     BREW_LIST_COOL,
-    BREW_LIST_PROFILE,
-    BREW_LIST_BREWFATHER,  /* Profile › Brewfather (importing a profile): a stub for now */
-    BREW_LIST_SCHEDULE,    /* the steps, Add step, Use / Stop */
+    BREW_LIST_PROFILE,     /* Constant, Schedule (each opens its page; the running one is marked) */
+    BREW_LIST_BREWFATHER,  /* Profile › Schedule › From Brewfather: the Fermenting batches */
+    BREW_LIST_SCHEDULE,    /* the steps, Add step, From Brewfather, Run this schedule */
     BREW_LIST_STEP,        /* one step: temperature, ramp, hold, Remove */
-    BREW_LIST_BF_ACCOUNT,  /* Settings › Brewfather: account, logging, Check now */
-    BREW_LIST_BF_PREVIEW,  /* a Brewfather batch's steps, Run this profile */
+    BREW_LIST_BF_ACCOUNT,  /* Settings › Brewfather: Account (QR code), Check now */
+    BREW_LIST_BF_PREVIEW,  /* a Brewfather batch's steps, Replace steps and run */
     BREW_LIST_BF_NOTICE,   /* "Only the first 8 steps are imported", OK */
+    BREW_LIST_CONSTANT,    /* Profile › Constant: Restart day count (while it runs), Run constant */
     BREW_LIST_N
 } brew_list_t;
 
@@ -77,7 +78,7 @@ typedef enum {
 /** A marker beside a row: the mode that's running (dot) or the option that's chosen (check). */
 typedef enum { BREW_MARK_NONE, BREW_MARK_ACTIVE, BREW_MARK_CHOSEN } brew_mark_t;
 
-#define BREW_LIST_MAX 12   /* rows in the longest list (a full schedule: 8 steps, Add, Use, Previous) */
+#define BREW_LIST_MAX 12   /* rows in the longest list (a schedule: 7 steps, Add, From Brewfather, Run, Previous) */
 
 typedef struct {
     char label[32];       /* "Restart delay" */

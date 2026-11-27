@@ -103,14 +103,14 @@ void brew_ui_press(void) { apply(brew_model_press(&S.m)); }
 
 void brew_ui_status_text(char * buf, size_t n) { brew_model_status_text(&S.m, buf, n); }
 
-bool brew_ui_go(const char * label)
+bool brew_ui_turns_to(const char * label, int * detents)
 {
     if(S.m.view != BREW_VIEW_LIST) return false;
     for(int i = 0; i < brew_model_list_count(&S.m); i++) {
         brew_list_item_t it;
         brew_model_list_item(&S.m, i, &it);
         if(strncmp(it.label, label, strlen(label)) == 0) {
-            if(i != S.m.list_idx) brew_ui_encoder(i - S.m.list_idx);
+            *detents = i - S.m.list_idx;
             return true;
         }
     }

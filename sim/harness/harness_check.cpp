@@ -16,6 +16,7 @@ void bd_start(double);
 void bd_frame(double);
 const uint8_t * bd_rgba();
 void bd_turn(int);
+int bd_turns_to(const char *);
 void bd_click();
 void bd_key(int, int);
 void bd_layout(int);
@@ -333,20 +334,23 @@ int main()
           "nothing posted until a Brewfather profile runs (it'd land on the wrong batch)");
     drain_log();
 
-    std::printf("brewfather: import #18's profile with the knob (Menu > Settings > Profile > Brewfather)\n");
-    auto pick = [](int detents) {   // turn to a row, press it
-        if(detents) bd_turn(detents);
+    std::printf("brewfather: import #18's profile with the knob (Menu > Profile > Schedule > From Brewfather)\n");
+    auto pick = [](const char * label) {   // turn to a row by its label, press it
+        const int d = bd_turns_to(label);
+        check(d != -9999, (std::string("there's a \"") + label + "\" row").c_str());
+        if(d != -9999 && d != 0) bd_turn(d);
         run_ms(400);
         bd_click();
         run_ms(500);
     };
-    pick(0);          // home -> menu
-    pick(3);          // Settings
-    pick(4);          // Profile
-    pick(2);          // Brewfather
-    pick(0);          // #18 Pale Ale: fetched for a preview
+    bd_click();       // home -> menu
+    run_ms(500);
+    pick("Profile");
+    pick("Schedule");
+    pick("From Brewfather");
+    pick("#18");      // fetched for a preview
     run_ms(1500);
-    pick(2);          // Run this profile (after its two steps)
+    pick("Replace steps and run");
     run_ms(1500);
     check(sfield("state", "batch") == "Pale Ale", "the dial shows the batch: Pale Ale");
     check(field("state", "day") == 4, "Day 4: fermentation started 3 days ago in Brewfather");

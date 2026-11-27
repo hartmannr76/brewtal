@@ -221,7 +221,7 @@ float brew_model_hist_val(const brew_model_t * m, int i) { return i < m->hist_n 
 
 enum {
     ACT_NONE, ACT_FERMENT, ACT_CRASH, ACT_PAUSE, ACT_OPEN, ACT_BACK, ACT_UNITS, ACT_WIFI_SETUP, ACT_WIFI_FORGET,
-    ACT_EDIT, ACT_CONSTANT, ACT_RESET_DAY, ACT_STEP, ACT_ADD_STEP, ACT_USE_SCHEDULE, ACT_STOP_SCHEDULE,
+    ACT_EDIT, ACT_CONSTANT, ACT_RESET_DAY, ACT_STEP, ACT_ADD_STEP, ACT_USE_SCHEDULE,
     ACT_REMOVE_STEP, ACT_BF_CHECK, ACT_BF_PICK, ACT_BF_RUN, ACT_BF_RUN_OK, ACT_BF_QR,
 };
 
@@ -284,6 +284,8 @@ static int build(const brew_model_t * m, brew_list_t l, brew_list_item_t * it)
             x = add(it, &n, "Cold crash", BREW_IC_SNOWFLAKE, ACT_CRASH, 0);
             x->mark = !m->paused && m->mode == BREW_MODE_CRASH ? BREW_MARK_ACTIVE : BREW_MARK_NONE;
             add(it, &n, m->paused ? "Resume" : "Pause", m->paused ? BREW_IC_PLAY : BREW_IC_PAUSE, ACT_PAUSE, 0);
+            x = add(it, &n, "Profile", BREW_IC_PROFILE, ACT_OPEN, BREW_LIST_PROFILE);   /* what's running: changes per batch */
+            snprintf(x->value, sizeof(x->value), "%s", m->sched.profile == BREW_PROFILE_SCHEDULE ? "Schedule" : "Constant");
             add(it, &n, "Settings", BREW_IC_SETTINGS, ACT_OPEN, BREW_LIST_SETTINGS);
             break;
         case BREW_LIST_SETTINGS:
@@ -294,8 +296,6 @@ static int build(const brew_model_t * m, brew_list_t l, brew_list_item_t * it)
             else snprintf(x->value, sizeof(x->value), "%s", m->wifi_phase == BREW_WIFI_NONE ? "none" : m->wifi_phase == BREW_WIFI_OFFLINE ? "offline" : "off");
             add(it, &n, "Heat", BREW_IC_FLAME, ACT_OPEN, BREW_LIST_HEAT);
             add(it, &n, "Cool", BREW_IC_SNOWFLAKE, ACT_OPEN, BREW_LIST_COOL);
-            x = add(it, &n, "Profile", BREW_IC_PROFILE, ACT_OPEN, BREW_LIST_PROFILE);
-            snprintf(x->value, sizeof(x->value), "%s", m->sched.profile == BREW_PROFILE_SCHEDULE ? "Schedule" : "Constant");
             x = add(it, &n, "Brewfather", BREW_IC_BEER, ACT_OPEN, BREW_LIST_BF_ACCOUNT);
             snprintf(x->value, sizeof(x->value), "%s", bf_account_short(m->bf_account));
             break;
@@ -325,7 +325,7 @@ static int build(const brew_model_t * m, brew_list_t l, brew_list_item_t * it)
                     snprintf(x->value, sizeof(x->value), "%s", h);
                 }
             }
-            add(it, &n, "Run this profile", BREW_IC_PLAY, ACT_BF_RUN, 0);
+            add(it, &n, "Replace steps and run", BREW_IC_PLAY, ACT_BF_RUN, 0);   /* it overwrites the dial's schedule */
             break;
         case BREW_LIST_BF_NOTICE:
             add(it, &n, "OK", BREW_IC_NONE, ACT_BF_RUN_OK, 0);
@@ -358,16 +358,23 @@ static int build(const brew_model_t * m, brew_list_t l, brew_list_item_t * it)
             x = add(it, &n, "Cold crash", BREW_IC_NONE, ACT_EDIT, BREW_EDIT_CRASH);
             fmt_temp_unit(m, x->value, sizeof(x->value), m->crash_default_f);
             break;
-        case BREW_LIST_PROFILE:
-            x = add(it, &n, "Constant", BREW_IC_NONE, ACT_CONSTANT, 0);
+        case BREW_LIST_PROFILE:   /* each opens its page; nothing changes until its Run */
+            x = add(it, &n, "Constant", BREW_IC_NONE, ACT_OPEN, BREW_LIST_CONSTANT);
             x->mark = m->sched.profile == BREW_PROFILE_CONSTANT ? BREW_MARK_CHOSEN : BREW_MARK_NONE;
+            brew_model_fmt_temp(m, x->value, sizeof(x->value), m->sp_f[BREW_MODE_FERMENT]);
+            strncat(x->value, "\xC2\xB0", sizeof(x->value) - strlen(x->value) - 1);
             x = add(it, &n, "Schedule", BREW_IC_NONE, ACT_OPEN, BREW_LIST_SCHEDULE);
             x->mark = m->sched.profile == BREW_PROFILE_SCHEDULE ? BREW_MARK_CHOSEN : BREW_MARK_NONE;
-            x = add(it, &n, "Brewfather", BREW_IC_NONE, ACT_OPEN, BREW_LIST_BREWFATHER);
-            if(m->bf_account == BREW_BF_CONNECTED && m->bf_nbatches > 0)
-                snprintf(x->value, sizeof(x->value), "%d batch%s", m->bf_nbatches, m->bf_nbatches == 1 ? "" : "es");
-            x = add(it, &n, "Restart day count", BREW_IC_CALENDAR, ACT_RESET_DAY, 0);
-            snprintf(x->value, sizeof(x->value), "Day %d", m->day);
+            if(m->sched.nsteps > 0) snprintf(x->value, sizeof(x->value), "%d step%s", m->sched.nsteps, m->sched.nsteps == 1 ? "" : "s");
+            break;
+        case BREW_LIST_CONSTANT:
+            if(m->sched.profile == BREW_PROFILE_CONSTANT) {   /* the day count only means something here */
+                x = add(it, &n, "Restart day count", BREW_IC_CALENDAR, ACT_RESET_DAY, 0);
+                snprintf(x->value, sizeof(x->value), "Day %d", m->day);
+            }
+            else {
+                add(it, &n, "Run constant", BREW_IC_PLAY, ACT_CONSTANT, 0);
+            }
             break;
         case BREW_LIST_SCHEDULE: {
             const brew_schedule_t * s = &m->sched;
@@ -388,8 +395,11 @@ static int build(const brew_model_t * m, brew_list_t l, brew_list_item_t * it)
                 if(s->profile == BREW_PROFILE_SCHEDULE && s->step == i) x->mark = BREW_MARK_ACTIVE;
             }
             if(s->nsteps < BREW_STEPS_MAX) add(it, &n, "Add step", BREW_IC_NONE, ACT_ADD_STEP, 0);
-            if(s->profile == BREW_PROFILE_SCHEDULE) add(it, &n, "Stop schedule", BREW_IC_PAUSE, ACT_STOP_SCHEDULE, 0);
-            else if(s->nsteps > 0) add(it, &n, "Use this schedule", BREW_IC_PLAY, ACT_USE_SCHEDULE, 0);
+            x = add(it, &n, "From Brewfather", BREW_IC_BEER, ACT_OPEN, BREW_LIST_BREWFATHER);   /* another source of steps */
+            if(m->bf_account == BREW_BF_NOT_SET_UP) snprintf(x->value, sizeof(x->value), "set up");
+            else if(m->bf_nbatches > 0) snprintf(x->value, sizeof(x->value), "%d batch%s", m->bf_nbatches, m->bf_nbatches == 1 ? "" : "es");
+            /* stopping it is Profile › Constant › Run constant */
+            if(s->profile != BREW_PROFILE_SCHEDULE && s->nsteps > 0) add(it, &n, "Run this schedule", BREW_IC_PLAY, ACT_USE_SCHEDULE, 0);
             break;
         }
         case BREW_LIST_STEP: {
@@ -415,15 +425,19 @@ static int build(const brew_model_t * m, brew_list_t l, brew_list_item_t * it)
 static void parent(const brew_model_t * m, brew_list_t l, brew_list_t * pl, int * pi)
 {
     switch(l) {
+        case BREW_LIST_CONSTANT:   *pl = BREW_LIST_PROFILE; *pi = 0; break;
         case BREW_LIST_SCHEDULE:   *pl = BREW_LIST_PROFILE; *pi = 1; break;
         case BREW_LIST_STEP:       *pl = BREW_LIST_SCHEDULE; *pi = m->step_sel; break;
-        case BREW_LIST_SETTINGS:   *pl = BREW_LIST_MENU; *pi = 3; break;
+        case BREW_LIST_PROFILE:    *pl = BREW_LIST_MENU; *pi = 3; break;
+        case BREW_LIST_SETTINGS:   *pl = BREW_LIST_MENU; *pi = 4; break;
         case BREW_LIST_WIFI:       *pl = BREW_LIST_SETTINGS; *pi = 1; break;
         case BREW_LIST_HEAT:       *pl = BREW_LIST_SETTINGS; *pi = 2; break;
         case BREW_LIST_COOL:       *pl = BREW_LIST_SETTINGS; *pi = 3; break;
-        case BREW_LIST_PROFILE:    *pl = BREW_LIST_SETTINGS; *pi = 4; break;
-        case BREW_LIST_BREWFATHER: *pl = BREW_LIST_PROFILE; *pi = 2; break;
-        case BREW_LIST_BF_ACCOUNT: *pl = BREW_LIST_SETTINGS; *pi = 5; break;
+        case BREW_LIST_BF_ACCOUNT: *pl = BREW_LIST_SETTINGS; *pi = 4; break;
+        case BREW_LIST_BREWFATHER:   /* back onto Schedule's From Brewfather row (after the steps and Add step) */
+            *pl = BREW_LIST_SCHEDULE;
+            *pi = m->sched.nsteps + (m->sched.nsteps < BREW_STEPS_MAX ? 1 : 0);
+            break;
         case BREW_LIST_BF_PREVIEW: *pl = BREW_LIST_BREWFATHER; *pi = m->bf_pick; break;
         case BREW_LIST_BF_NOTICE:  *pl = BREW_LIST_BF_PREVIEW; *pi = 0; break;
         default:                   *pl = BREW_LIST_N; *pi = 0; break;   /* home */
@@ -450,7 +464,7 @@ void brew_model_list_item(const brew_model_t * m, int i, brew_list_item_t * out)
 const char * brew_model_list_title(const brew_model_t * m)
 {
     static const char * const t[BREW_LIST_N] = { "", "SETTINGS", "WIFI", "HEAT", "COOL", "PROFILE", "BREWFATHER", "SCHEDULE", "",
-                                                 "BREWFATHER", "IMPORT", "" };
+                                                 "BREWFATHER", "IMPORT", "", "CONSTANT" };
     static char step[16];   /* the UI runs in one task */
     if(m->list == BREW_LIST_STEP) {
         snprintf(step, sizeof(step), "STEP %d", m->step_sel + 1);
@@ -468,23 +482,29 @@ void brew_model_list_note(const brew_model_t * m, char * buf, size_t n)
                 case BREW_WIFI_NONE:      snprintf(buf, n, "This display has no WiFi"); break;
                 case BREW_WIFI_OFF:       snprintf(buf, n, "Not set up"); break;
                 case BREW_WIFI_CONNECTED: snprintf(buf, n, "On %s", m->wifi_ssid); break;
-                case BREW_WIFI_OFFLINE:   snprintf(buf, n, "Not connected: retrying %s", m->wifi_ssid); break;
+                case BREW_WIFI_OFFLINE:   snprintf(buf, n, "Not connected \xC2\xB7 retrying"); break;   /* one line */
                 default:                  snprintf(buf, n, "Setting up"); break;
             }
             break;
         case BREW_LIST_BREWFATHER:
-            if(m->bf_account == BREW_BF_NOT_SET_UP) { snprintf(buf, n, "Set up in Settings \xC2\xBB Brewfather"); break; }
+            /* Notes are one line: a second one runs into the row above (and the small font has no "»") */
+            if(m->bf_account == BREW_BF_NOT_SET_UP) { snprintf(buf, n, "Set up Brewfather in Settings"); break; }
             /* logging, for the batch that's running (marked in the list) */
             if(m->bf_logging && m->bf_log == BREW_BF_LOG_ATTACHED) {
                 char ago[24];
                 bf_ago(m->bf_last_log_min, ago, sizeof(ago));
-                if(ago[0]) snprintf(buf, n, "Logging \xC2\xB7 last reading %s", ago);
+                if(ago[0]) snprintf(buf, n, "Logged %s", ago);
                 else snprintf(buf, n, "Logging");
                 break;
             }
-            if(m->bf_logging && m->bf_log == BREW_BF_LOG_NOT_ATTACHED) { snprintf(buf, n, "Attach %s to this batch\nin Brewfather to log", m->bf_device); break; }
-            if(m->bf_logging && m->bf_log == BREW_BF_LOG_ELSEWHERE) { snprintf(buf, n, "Not logging: %s is\nattached to %s", m->bf_device, m->bf_elsewhere); break; }
-            if(m->bf_nbatches == 0 && m->bf_account == BREW_BF_CONNECTED) snprintf(buf, n, "No Fermenting batches in Brewfather");
+            if(m->bf_logging && m->bf_log == BREW_BF_LOG_NOT_ATTACHED) { snprintf(buf, n, "Attach %s to log", m->bf_device); break; }
+            if(m->bf_logging && m->bf_log == BREW_BF_LOG_ELSEWHERE) {   /* "#21 Lager" -> "#21" */
+                const char * sp = strchr(m->bf_elsewhere, ' ');
+                if(m->bf_elsewhere[0] == '#' && sp) snprintf(buf, n, "Not logging: attached to %.*s", (int)(sp - m->bf_elsewhere), m->bf_elsewhere);
+                else snprintf(buf, n, "Not logging: on another batch");
+                break;
+            }
+            if(m->bf_nbatches == 0 && m->bf_account == BREW_BF_CONNECTED) snprintf(buf, n, "No Fermenting batches");
             else if(m->bf_nbatches == 0 && m->bf_account == BREW_BF_CHECKING) snprintf(buf, n, "Checking Brewfather...");
             else if(m->bf_nbatches == 0) snprintf(buf, n, "Can't reach Brewfather");
             break;
@@ -509,8 +529,12 @@ void brew_model_list_note(const brew_model_t * m, char * buf, size_t n)
             else if(s->profile != BREW_PROFILE_SCHEDULE) snprintf(buf, n, "%d %s \xC2\xB7 %s", s->nsteps, s->nsteps == 1 ? "step" : "steps", d);
             else if(s->step == BREW_STEP_DONE || s->step >= s->nsteps) snprintf(buf, n, "Done: holding the last step");
             else snprintf(buf, n, "Running \xC2\xB7 step %d of %d", s->step + 1, s->nsteps);
-            break;
+            break;   /* an imported batch is marked under From Brewfather */
         }
+        case BREW_LIST_CONSTANT:
+            if(m->sched.profile == BREW_PROFILE_CONSTANT) snprintf(buf, n, "Running \xC2\xB7 turn the dial to set it");
+            else snprintf(buf, n, "Holds one target, set on the dial");
+            break;
         default: break;
     }
 }
@@ -677,11 +701,10 @@ const char * brew_model_press_hint(const brew_model_t * m)
                 case ACT_BF_RUN_OK:   return "OK";
                 case ACT_BF_QR:       return "Show";
                 case ACT_EDIT:        return "Edit";
-                case ACT_CONSTANT:    return "Use";
+                case ACT_CONSTANT:    return "Run";
                 case ACT_STEP:        return "Edit";
                 case ACT_ADD_STEP:    return "Add";
-                case ACT_USE_SCHEDULE: return "Start";
-                case ACT_STOP_SCHEDULE: return "Stop";
+                case ACT_USE_SCHEDULE: return "Run";
                 case ACT_REMOVE_STEP: return "Remove";
                 case ACT_RESET_DAY:   return "Reset";
                 default:              return "";
@@ -1109,13 +1132,12 @@ static uint32_t press_item(brew_model_t * m, const brew_list_item_t * it)
             return set_view(m, BREW_VIEW_HOME);
         case ACT_EDIT:
             return open_edit(m, (brew_edit_t)it->arg);
-        case ACT_CONSTANT:
-        case ACT_STOP_SCHEDULE:
+        case ACT_CONSTANT:   /* Run constant: like Run this schedule, back to the dial */
             if(m->sched.profile != BREW_PROFILE_CONSTANT) {
                 m->sched.profile = BREW_PROFILE_CONSTANT;
                 if(m->cbs.on_profile) m->cbs.on_profile(BREW_PROFILE_CONSTANT, m->cbs.user);
             }
-            return BREW_CH_REFRESH | BREW_CH_GRAPH;
+            return BREW_CH_GRAPH | set_view(m, BREW_VIEW_HOME);
         case ACT_USE_SCHEDULE:
             m->sched.profile = BREW_PROFILE_SCHEDULE;
             m->sched.step = 0;
