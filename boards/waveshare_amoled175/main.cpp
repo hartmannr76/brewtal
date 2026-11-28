@@ -42,6 +42,13 @@
 using namespace brew;
 using namespace brew::drivers;
 
+#if BREW_BENCH
+/* The UI benchmark (boards/bench/bench_hooks.cpp, compiled only in env waveshare_amoled175_bench).
+ * Only declared here: an #include would pull the bench library into every build. */
+void benchUiStarted(app::UiBridge & ui, lv_display_t * disp, net::WifiSetup * wifi);
+void benchUiLoop(uint32_t now_ms);
+#endif
+
 namespace {
 
 /* ---------------- display ---------------- */
@@ -171,6 +178,10 @@ void setup()
     d.http = &http;
     d.brewfather = &brewfather;
     d.clock = &wallClock;
+#if BREW_BENCH
+    d.ui_started = benchUiStarted;   // boards/bench/bench_hooks.cpp
+    d.ui_loop = benchUiLoop;
+#endif
     wifiSettings.begin();
     if(!httpClient.begin()) Serial.println("HTTP client failed to start (no Brewfather)");
     app::startDisplay(d, uiPort);
