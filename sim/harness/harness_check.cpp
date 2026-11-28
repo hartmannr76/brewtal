@@ -17,6 +17,7 @@ void bd_frame(double);
 const uint8_t * bd_rgba();
 void bd_turn(int);
 int bd_turns_to(const char *);
+void bd_touch(int, int, int);
 void bd_click();
 void bd_key(int, int);
 void bd_layout(int);
@@ -187,6 +188,58 @@ int main()
     drain_log();
     check(std::abs(f(field("state", "sp")) - 67.0) < 0.01, "target survived the reboot");
     check(field(nullptr, "boots") == 2, "boot counter");
+
+    std::printf("touch: drag the target along the ring, scroll the menu, tap a row\n");
+    {
+        const int n = bd_size();
+        const double r = 113.0 * n / 240.0;   // the ring (layout_round RING_R)
+        /* the point on the ring for a target: 30..80 F swept clockwise from 135 deg */
+        auto at = [&](double f_, bool down) {
+            const double a = (135.0 + 270.0 * (f_ - 30.0) / 50.0) * 3.14159265358979 / 180.0;
+            bd_touch(static_cast<int>(std::lround(n / 2.0 + r * std::cos(a))),
+                     static_cast<int>(std::lround(n / 2.0 + r * std::sin(a))), down ? 1 : 0);
+            run_ms(50);
+        };
+        at(67.0, true);   // finger down on the ring...
+        for(double t = 67.5; t <= 72.0; t += 0.5) at(t, true);   // ...drags clockwise...
+        at(72.0, false);  // ...and lifts: committed right away
+        run_ms(1500);
+        drain_log();
+        check(std::abs(f(field("state", "sp")) - 72.0) < 0.05, "dragged to 72 F and lifted: the controller's target");
+
+        auto tap = [&](int x, int y) {
+            bd_touch(x, y, 1);
+            run_ms(80);
+            bd_touch(x, y, 0);
+            run_ms(400);
+        };
+        tap(n / 2, n / 2);   // the middle of the dial: the knob press, opens the menu
+        check(bd_turns_to("Settings") != -9999, "a tap in the middle opens the menu");
+        const int row_h = static_cast<int>(std::lround(42.0 * n / 276.0));   // layout_round ROW_H
+        const int s = bd_turns_to("Settings");
+        /* drag the wheel up until Settings is the row under the selected one */
+        const int y0 = n / 2 + row_h, y1 = y0 - (s - 1) * row_h;
+        for(int y = y0; ; y += (y1 < y0 ? -8 : 8)) {
+            const bool last = (y1 < y0) ? y <= y1 : y >= y1;
+            bd_touch(n / 2, last ? y1 : y, 1);
+            run_ms(30);
+            if(last) break;
+        }
+        bd_touch(n / 2, y1, 0);
+        run_ms(600);
+        check(bd_turns_to("Settings") == 1, "dragging scrolls the menu: Settings is the next row");
+        tap(n / 2, n / 2 + row_h);   // a tap on that row (not the selected one) opens it
+        check(bd_turns_to("Units") != -9999, "a tap on the Settings row opens Settings");
+        for(int i = 0; i < 2; i++) {   // back to the dial with the knob: Previous, Previous
+            const int d = bd_turns_to("Previous");
+            if(d != -9999 && d != 0) bd_turn(d);
+            run_ms(200);
+            bd_click();
+            run_ms(500);
+        }
+        check(bd_turns_to("Settings") == -9999, "back on the dial");
+        drain_log();
+    }
 
     std::printf("square-panel keys: tap up, hold up, select\n");
     const double before = f(field("state", "sp"));

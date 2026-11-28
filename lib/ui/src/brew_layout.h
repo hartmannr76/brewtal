@@ -15,7 +15,9 @@
  *   - destroy() deletes everything create() made (objects, timers, animations on non-object
  *     vars, buffers), so brew_ui_set_layout() can swap layouts at run time.
  *   - Input never goes through a layout's own logic: route taps / buttons to brew_ui_press()
- *     and brew_ui_encoder(), so the rules stay in the model.
+ *     and brew_ui_encoder(), and touch gestures to brew_ui_touch_* / brew_ui_list_*, so the
+ *     rules stay in the model. A layout only turns a finger position into the value it points
+ *     at (an angle on its ring, a row of its list), since that's its own geometry.
  *   - All calls happen in the LVGL (UI) task.
  */
 #pragma once

@@ -81,6 +81,17 @@ void brew_ui_set_tuning(float heat_diff_f, float cool_diff_f, int heat_delay_s, 
 /** Positive = clockwise. Call once per detent, or with the accumulated delta. */
 void brew_ui_encoder(int detents);
 void brew_ui_press(void);
+/* Touch (layouts call these; see brew_model.h): */
+/** Drag on the dial's ring: the target at `frac` along its range (0..1). */
+void brew_ui_touch_target(float frac);
+/** The finger left the ring: commit the dragged target. */
+void brew_ui_touch_target_done(void);
+/** Drag on the editor's ring: the value at `frac` of its range. */
+void brew_ui_touch_edit(float frac);
+/** Scrolling a list: select row i. */
+void brew_ui_list_select(int i);
+/** A tap on list row i. */
+void brew_ui_list_tap(int i);
 
 /* ---- for tests and the harness ---- */
 /** The status line as shown: "Cooling to 66°", "Cooling in 4 min", ... */

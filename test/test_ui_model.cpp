@@ -982,3 +982,85 @@ TEST(ui_model_schedule_lists_editors_and_home_text)
     CHECK(m.view == BREW_VIEW_HOME);
 }
 
+
+TEST(ui_model_touch_sets_the_target_on_the_knob_grid)
+{
+    Calls c;
+    brew_model_t m;
+    brew_model_init(&m, nullptr);
+    m.cbs = cbs_for(c);
+
+    uint32_t ch = brew_model_touch_target(&m, 0.5f);   // halfway along 30..80 F
+    CHECK(m.setting);
+    CHECK_NEAR(m.draft_f, 55.0, 1e-6);
+    CHECK(ch & BREW_CH_ARM_COMMIT);                     // like a turn: auto-commits if left alone
+    CHECK_NEAR(m.sp_f[0], 66.0, 1e-6);
+    CHECK_EQ(brew_model_touch_target(&m, 0.5f), 0u);    // same spot: nothing to redraw
+    brew_model_touch_target(&m, 0.7234f);               // 66.17 F -> the knob's half-degree grid
+    CHECK_NEAR(m.draft_f, 66.0, 1e-6);
+    brew_model_touch_target(&m, 2.0f);                  // clamped
+    CHECK_NEAR(m.draft_f, BREW_T_MAX, 1e-6);
+    brew_model_touch_target(&m, -1.0f);
+    CHECK_NEAR(m.draft_f, BREW_T_MIN, 1e-6);
+    brew_model_touch_target(&m, 0.75f);                 // 67.5 F
+    ch = brew_model_commit(&m);                         // the finger lifted
+    CHECK(ch & BREW_CH_DISARM_COMMIT);
+    CHECK_EQ(c.setpoints, 1);
+    CHECK_NEAR(c.temp_f, 67.5, 1e-6);
+
+    brew_model_set_units(&m, true);                     // half-degree steps in C
+    brew_model_touch_target(&m, 0.5f);                  // 55 F = 12.78 C -> 13.0 C
+    CHECK_NEAR((m.draft_f - 32.0) * 5.0 / 9.0, 13.0, 1e-4);
+
+    brew_model_commit(&m);
+    brew_model_press(&m);                               // the menu: the ring isn't there
+    CHECK(m.view == BREW_VIEW_LIST);
+    CHECK_EQ(brew_model_touch_target(&m, 0.5f), 0u);
+    CHECK(!m.setting);
+}
+
+TEST(ui_model_touch_scrolls_and_taps_list_rows)
+{
+    Calls c;
+    brew_model_t m;
+    brew_model_init(&m, nullptr);
+    m.cbs = cbs_for(c);
+    brew_model_press(&m);                               // the menu
+    CHECK(m.view == BREW_VIEW_LIST && m.list == BREW_LIST_MENU);
+    const int n = brew_model_list_count(&m);
+
+    CHECK(brew_model_list_select(&m, 2) & BREW_CH_MENU_MOVE);
+    CHECK_EQ(m.list_idx, 2);
+    CHECK_EQ(brew_model_list_select(&m, 2), 0u);        // already there
+    brew_model_list_select(&m, 99);                     // clamped
+    CHECK_EQ(m.list_idx, n - 1);
+    brew_model_list_select(&m, -3);
+    CHECK_EQ(m.list_idx, 0);
+
+    int settings = -1;
+    for(int i = 0; i < n; i++)
+        if(row(m, i).rfind("Settings", 0) == 0) settings = i;
+    CHECK(settings > 0);
+    CHECK_EQ(brew_model_list_tap(&m, -1), 0u);          // off the list: nothing
+    CHECK_EQ(brew_model_list_tap(&m, n), 0u);
+    CHECK(m.list == BREW_LIST_MENU);
+    brew_model_list_tap(&m, settings);                  // a tap on a row that isn't selected opens it
+    CHECK(m.view == BREW_VIEW_LIST && m.list == BREW_LIST_SETTINGS);
+
+    /* Settings > Heat > (first row) opens the editor; touch sets the value along its range */
+    CHECK(go(m, "Heat"));
+    brew_model_press(&m);
+    brew_model_press(&m);
+    CHECK(m.view == BREW_VIEW_EDIT);
+    brew_edit_text_t t;
+    CHECK(brew_model_touch_edit(&m, 1.0f) & BREW_CH_REFRESH);
+    brew_model_edit_text(&m, &t);
+    CHECK_NEAR(t.frac, 1.0, 1e-4);
+    brew_model_touch_edit(&m, 0.0f);
+    brew_model_edit_text(&m, &t);
+    CHECK_NEAR(t.frac, 0.0, 1e-4);
+    CHECK_EQ(brew_model_touch_edit(&m, 0.0f), 0u);
+    brew_model_press(&m);                               // a tap saves, as before
+    CHECK(m.view == BREW_VIEW_LIST);
+    CHECK(c.tunings >= 1);
+}

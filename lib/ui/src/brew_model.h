@@ -41,7 +41,8 @@ typedef enum {
  * BREW_VIEW_LIST: one of the lists (menu, settings, ...): turn to move, press to choose.
  * BREW_VIEW_EDIT: one value from Settings (turn to change, press to save).
  * BREW_VIEW_WIFI: WiFi setup (QR code, connecting, ...). Opens by itself when setup starts.
- * A tap on the screen is the same as a press, in every view.
+ * A tap on the screen is the same as a press, except on a list row (that row's press) and on the
+ * dial's ring (dragging sets the target, or the edited value).
  */
 typedef enum { BREW_VIEW_HOME, BREW_VIEW_LIST, BREW_VIEW_EDIT, BREW_VIEW_WIFI } brew_view_t;
 
@@ -245,6 +246,19 @@ uint32_t brew_model_press(brew_model_t * m);
 uint32_t brew_model_commit(brew_model_t * m);
 /** "Connected" has shown long enough: back to the dial. No-op otherwise. */
 uint32_t brew_model_wifi_done(brew_model_t * m);
+
+/* Touch: absolute "set it to" calls. A layout maps a finger position to them; what they do is
+ * decided here, like the knob's. */
+/** Home: adjust the target to `frac` along the dial's range (0 = BREW_T_MIN, 1 = BREW_T_MAX), on the
+ *  knob's half-degree grid. Starts adjusting and (re)arms the auto-commit, like a turn; lifting
+ *  the finger commits (brew_model_commit). */
+uint32_t brew_model_touch_target(brew_model_t * m, float frac);
+/** Editor: set the value to `frac` of its range, in its steps. Press (a tap) still saves. */
+uint32_t brew_model_touch_edit(brew_model_t * m, float frac);
+/** Lists: select row i (clamped). Scrolling the list by touch. */
+uint32_t brew_model_list_select(brew_model_t * m, int i);
+/** Lists: a tap on row i: select it and do what a press does there. No-op off the list. */
+uint32_t brew_model_list_tap(brew_model_t * m, int i);
 
 /* ---- derived (read-only) ---- */
 brew_vstate_t brew_model_vstate(const brew_model_t * m);

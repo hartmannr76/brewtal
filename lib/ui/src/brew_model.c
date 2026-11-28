@@ -1027,6 +1027,23 @@ uint32_t brew_model_commit(brew_model_t * m)
     return BREW_CH_DISARM_COMMIT | BREW_CH_GRAPH | BREW_CH_REFRESH | BREW_CH_ANIMATE;
 }
 
+/* A target on the knob's grid: half-degree steps in the units on screen, `steps` steps on from
+ * `f`, within BREW_T_MIN..BREW_T_MAX. */
+static float snap_target(const brew_model_t * m, float f, int steps)
+{
+    if(m->celsius) {
+        float c = (f - 32.0f) * 5.0f / 9.0f;
+        c = roundf(c * 2.0f) / 2.0f + 0.5f * (float)steps;
+        f = c * 9.0f / 5.0f + 32.0f;
+    }
+    else {
+        f = roundf(f * 2.0f) / 2.0f + 0.5f * (float)steps;
+    }
+    if(f < BREW_T_MIN) f = BREW_T_MIN;
+    if(f > BREW_T_MAX) f = BREW_T_MAX;
+    return f;
+}
+
 uint32_t brew_model_encoder(brew_model_t * m, int d)
 {
     if(d == 0) return 0;
@@ -1036,17 +1053,7 @@ uint32_t brew_model_encoder(brew_model_t * m, int d)
                 m->setting = true;
                 m->draft_f = m->sp_f[m->mode];
             }
-            /* half-degree steps in the units on screen */
-            if(m->celsius) {
-                float c = (m->draft_f - 32.0f) * 5.0f / 9.0f;
-                c = roundf(c * 2.0f) / 2.0f + 0.5f * (float)d;
-                m->draft_f = c * 9.0f / 5.0f + 32.0f;
-            }
-            else {
-                m->draft_f = roundf(m->draft_f * 2.0f) / 2.0f + 0.5f * (float)d;
-            }
-            if(m->draft_f < BREW_T_MIN) m->draft_f = BREW_T_MIN;
-            if(m->draft_f > BREW_T_MAX) m->draft_f = BREW_T_MAX;
+            m->draft_f = snap_target(m, m->draft_f, d);
             return BREW_CH_ARM_COMMIT | BREW_CH_REFRESH | BREW_CH_ANIMATE;
         }
         case BREW_VIEW_LIST: {
@@ -1206,4 +1213,51 @@ uint32_t brew_model_press(brew_model_t * m)
             return set_view(m, BREW_VIEW_HOME);
     }
     return 0;
+}
+
+/* ---- touch: absolute "set it to" calls ---- */
+
+uint32_t brew_model_touch_target(brew_model_t * m, float frac)
+{
+    if(m->view != BREW_VIEW_HOME) return 0;
+    if(frac < 0.0f) frac = 0.0f;
+    if(frac > 1.0f) frac = 1.0f;
+    const float f = snap_target(m, BREW_T_MIN + frac * (BREW_T_MAX - BREW_T_MIN), 0);
+    if(m->setting && fabsf(f - m->draft_f) < 0.01f) return 0;
+    if(!m->setting) m->setting = true;
+    m->draft_f = f;
+    return BREW_CH_ARM_COMMIT | BREW_CH_REFRESH | BREW_CH_ANIMATE;
+}
+
+uint32_t brew_model_touch_edit(brew_model_t * m, float frac)
+{
+    if(m->view != BREW_VIEW_EDIT) return 0;
+    float lo, hi, step;
+    edit_range(m, m->edit, &lo, &hi, &step);
+    if(frac < 0.0f) frac = 0.0f;
+    if(frac > 1.0f) frac = 1.0f;
+    float v = snap(lo + frac * (hi - lo), step);
+    if(v < lo) v = lo;
+    if(v > hi) v = hi;
+    if(fabsf(v - m->edit_val) < step * 0.25f) return 0;
+    m->edit_val = v;
+    return BREW_CH_REFRESH | BREW_CH_ANIMATE;
+}
+
+uint32_t brew_model_list_select(brew_model_t * m, int i)
+{
+    if(m->view != BREW_VIEW_LIST) return 0;
+    const int n = brew_model_list_count(m);
+    if(i < 0) i = 0;
+    if(i > n - 1) i = n - 1;
+    if(i == m->list_idx) return 0;
+    m->list_idx = i;
+    return BREW_CH_MENU_MOVE;
+}
+
+uint32_t brew_model_list_tap(brew_model_t * m, int i)
+{
+    if(m->view != BREW_VIEW_LIST || i < 0 || i >= brew_model_list_count(m)) return 0;
+    const uint32_t ch = brew_model_list_select(m, i);
+    return ch | brew_model_press(m);
 }
