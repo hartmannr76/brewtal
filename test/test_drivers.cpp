@@ -148,10 +148,11 @@ TEST(cst92xx_reads_acks_and_transforms)
     CHECK_EQ(p.x, static_cast<int16_t>(466 - 1 - 300));
     CHECK_EQ(p.y, static_cast<int16_t>(466 - 1 - 165));
 
-    /* no check byte: not a sample, the last point stands */
-    bus.report[6] = 0x00;
-    CHECK(!t.read(p));
-    CHECK(p.pressed);
+    /* no check byte (the chip answers all 0xFF when it has nothing, also when a finger lifts
+     * without a "lifted" report): no finger */
+    bus.report = std::vector<uint8_t>(10, 0xFF);
+    CHECK(t.read(p));
+    CHECK(!p.pressed);
 
     /* lifted: count 0, or a status other than "down" */
     bus.report = { 0x00, 0, 0, 0, 0, 0x00, 0xAB, 0, 0, 0 };

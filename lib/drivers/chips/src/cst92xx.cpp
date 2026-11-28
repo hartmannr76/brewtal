@@ -23,8 +23,10 @@ bool Cst92xxTouch::read(hal::TouchPoint & out)
         const uint8_t ack[3] = { kReadReg[0], kReadReg[1], kAck };
         bus_.write(cfg_.addr, ack, sizeof(ack));
     }
-    if(d[6] != kAck) return false;
-    if((d[5] & 0x7F) == 0 || (d[0] & 0x0F) != kStatusDown) {
+    /* Without the check byte the chip has nothing to report (it answers all 0xFF), which is also
+     * what it does when a finger lifts without a "lifted" report: so no finger. Holding that as
+     * "no sample" instead kept a tap pressed for seconds now and then. */
+    if(d[6] != kAck || (d[5] & 0x7F) == 0 || (d[0] & 0x0F) != kStatusDown) {
         out.pressed = false;
         return true;
     }

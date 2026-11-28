@@ -32,7 +32,8 @@ public:
 
     /** True if the chip answers on the bus. */
     bool begin() override;
-    /** False (no new sample) on a bus error or a report without the 0xAB check byte. */
+    /** False (no new sample) on a bus error. A report without the 0xAB check byte means no finger:
+     *  the chip answers all 0xFF when idle, and sometimes after a finger lifts without saying so. */
     bool read(hal::TouchPoint & out) override;
 
 private:
