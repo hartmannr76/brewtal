@@ -42,6 +42,9 @@ struct FrameWindow {
     uint64_t inv_px = 0;        // area invalidated (overlaps count twice)
     uint64_t rendered_px = 0;   // area rendered and flushed
     uint64_t wait_us = 0;       // time the renderer sat waiting for the panel to take a buffer
+    uint64_t lag_sum_us = 0;    // finger -> screen: from when the finger was where a frame shows it
+    uint32_t lag_n = 0;         //   to that frame being drawn (FrameMeter::fingerRead)
+    uint32_t lag_max_us = 0;
     void clear() { *this = FrameWindow{}; }
 };
 
@@ -60,6 +63,10 @@ public:
     void remove(FrameWindow * w);
     /** Frames are timed by the model instead of the clock from now on. */
     void setCostModel(const CostModel & m) { model_ = m; modelled_ = true; }
+    /** The pointer indev just handed LVGL a finger position that was current at `finger_us`.
+        The next frame that starts after this is the first that can show it. */
+    void fingerRead(int64_t finger_us);
+    int64_t nowUs() const { return micros_ ? micros_() : 0; }
 
     /** Frames drawn so far, and the last one's time (us). */
     uint32_t frames() const { return frames_; }
@@ -74,6 +81,8 @@ private:
     bool rendered_ = false;
     uint64_t frame_px_ = 0;
     int64_t wait_start_us_ = 0;
+    int64_t finger_us_ = -1;       // oldest finger position read but not drawn yet (-1: none)
+    int64_t finger_read_us_ = 0;
     uint64_t frame_wait_us_ = 0;
     uint32_t frames_ = 0, last_us_ = 0;
     CostModel model_;
@@ -96,11 +105,21 @@ public:
     static constexpr uint32_t kWarmupMs = 4000;   // boot settles (backgrounds finish rendering)
 
 private:
-    enum Phase : int { Warmup, Idle, TurnUp, SettleUp, TurnDown, SettleDown, Spin, SettleSpin, Menu, FullRedraw,
-                       Layers, kPhaseCount };
+    enum Phase : int { Warmup, Idle, TurnUp, SettleUp, TurnDown, SettleDown, Spin, SettleSpin, Menu,
+                       RingDrag, SettleRing, ListDrag, SettleList, FullRedraw, Layers, kPhaseCount };
     void begin(Phase p, uint32_t now);
     void finish(uint32_t now);
     bool layersStep(uint32_t now);   // true when every layer case ran
+    void finger(int32_t x, int32_t y, bool down);
+    void fingerOnRing(float temp_f, bool down);
+    static void fingerReadCb(lv_indev_t * indev, lv_indev_data_t * data);
+
+    /* a virtual finger: an LVGL pointer like the touch panel's, driven by the script */
+    lv_indev_t * finger_ = nullptr;
+    int32_t fx_ = 0, fy_ = 0;
+    bool fdown_ = false;
+    int64_t fset_us_ = 0;        // when the finger got where it is
+    bool fnew_ = false;          // moved since LVGL last read it
     void layersApply(bool hide);
 
     /* Layers: the home screen redrawn in full with parts of it hidden, to price each part.

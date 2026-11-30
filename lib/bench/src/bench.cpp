@@ -4,7 +4,9 @@
 #include "brew/input.h"
 #include "brew/network/wifi_setup.h"
 
+#include <cmath>
 #include <cstdio>
+#include <cstring>
 
 namespace brew::bench {
 
@@ -66,6 +68,16 @@ void FrameMeter::onEvent(lv_event_t * e)
         }
         case LV_EVENT_REFR_READY: {
             if(!m->rendered_) break;   // nothing was redrawn this cycle
+            if(m->finger_us_ >= 0 && m->start_us_ >= m->finger_read_us_ && m->micros_) {
+                const uint32_t lag = static_cast<uint32_t>(m->micros_() - m->finger_us_);
+                for(FrameWindow * w : m->win_) {
+                    if(!w) continue;
+                    w->lag_sum_us += lag;
+                    w->lag_n++;
+                    if(lag > w->lag_max_us) w->lag_max_us = lag;
+                }
+                m->finger_us_ = -1;
+            }
             const uint32_t us = m->modelled_
                                     ? static_cast<uint32_t>(m->model_.base_us + m->model_.us_per_px * static_cast<double>(m->frame_px_))
                                     : static_cast<uint32_t>(m->micros_() - m->start_us_);
@@ -86,11 +98,18 @@ void FrameMeter::onEvent(lv_event_t * e)
     }
 }
 
+void FrameMeter::fingerRead(int64_t finger_us)
+{
+    if(finger_us_ >= 0) return;   // an older position still waits for its frame
+    finger_us_ = finger_us;
+    finger_read_us_ = nowUs();
+}
+
 /* ------------------------------------------------------------------ Bench */
 
 namespace {
 const char * const kName[] = { "warmup", "idle", "turn_up", "settle", "turn_down", "settle", "spin", "settle",
-                               "menu", "full_redraw", "layers" };
+                               "menu", "ring_drag", "settle", "list_drag", "settle", "full_redraw", "layers" };
 constexpr uint32_t kStepMs = 300;    // knob detents, like a steady hand
 constexpr int kSteps = 16;           // 8 F in half-degree steps
 constexpr uint32_t kSpinMs = 60;     // a quick flick: detents faster than frames
@@ -103,7 +122,11 @@ Bench::Bench(app::UiBridge & ui, FrameMeter & meter, LogFn log, net::WifiSetup *
     meter_.add(&win_);
 }
 
-Bench::~Bench() { meter_.remove(&win_); }
+Bench::~Bench()
+{
+    meter_.remove(&win_);
+    if(finger_) lv_indev_delete(finger_);
+}
 
 void Bench::begin(Phase p, uint32_t now)
 {
@@ -115,10 +138,11 @@ void Bench::begin(Phase p, uint32_t now)
 
 void Bench::finish(uint32_t now)
 {
-    const bool measured = phase_ != Warmup && phase_ != SettleUp && phase_ != SettleDown && phase_ != SettleSpin && phase_ != Layers;
+    const bool measured = phase_ != Warmup && phase_ != SettleUp && phase_ != SettleDown && phase_ != SettleSpin &&
+                          phase_ != SettleRing && phase_ != SettleList && phase_ != Layers;
     if(measured) {
         const uint32_t ms = now - t0_;
-        char line[200];
+        char line[260];
         const uint32_t f = win_.frames;
         std::snprintf(line, sizeof(line),
                       "BENCH phase=%s ms=%u frames=%u fps=%.1f avg_ms=%.1f max_ms=%.1f px_per_frame=%u "
@@ -126,6 +150,11 @@ void Bench::finish(uint32_t now)
                       kName[phase_], static_cast<unsigned>(ms), static_cast<unsigned>(f), ms ? f * 1000.0 / ms : 0.0,
                       f ? win_.sum_us / 1000.0 / f : 0.0, win_.max_us / 1000.0,
                       static_cast<unsigned>(f ? win_.inv_px / f : 0), static_cast<unsigned>(f ? win_.rendered_px / f : 0));
+        if(win_.lag_n) {   /* finger phases: how far behind the finger the screen is */
+            const size_t n = std::strlen(line);
+            std::snprintf(line + n, sizeof(line) - n, " lag_ms=%.1f lag_max_ms=%.1f", win_.lag_sum_us / 1000.0 / win_.lag_n,
+                          win_.lag_max_us / 1000.0);
+        }
         log_(line);
     }
     begin(static_cast<Phase>(phase_ + 1), now);
@@ -184,6 +213,45 @@ void Bench::step(uint32_t now)
             }
             if(t >= 3500) finish(now);
             break;
+        case RingDrag: {   /* a finger on the dial's ring (well inside the bezel, where the panel tracks it):
+                              down at 60 F, round to 70 F in 1.5 s, back to 62 F, lift */
+            float tf;
+            if(t < 1500) tf = 60.0f + 10.0f * static_cast<float>(t) / 1500.0f;
+            else if(t < 2700) tf = 70.0f - 8.0f * static_cast<float>(t - 1500) / 1200.0f;
+            else tf = 62.0f;
+            fingerOnRing(tf, t < 2800);
+            if(t >= 3000) finish(now);
+            break;
+        }
+        case SettleRing:
+            if(t >= 2000) finish(now);
+            break;
+        case ListDrag: {   /* tap the middle (opens the menu), drag the list up slowly, then flick it down */
+            lv_display_t * d = lv_display_get_default();
+            const int32_t n = d ? lv_display_get_horizontal_resolution(d) : 480;
+            const int32_t c = n / 2, span = n * 90 / 240;
+            const int32_t ti = static_cast<int32_t>(t);
+            if(ti < 80) finger(c, c, true);
+            else if(ti < 1000) finger(c, c, false);
+            else if(ti < 2200) finger(c, c + span / 2 - span * (ti - 1000) / 1200, true);   // slow drag up
+            else if(ti < 2400) finger(c, c - span / 2, true);                                // hold
+            else if(ti < 3600) finger(c, c - span / 2, false);                               // lift; it snaps
+            else if(ti < 3700) finger(c, c - span / 4 + span * (ti - 3600) / 120, true);     // flick down
+            else finger(c, c - span / 4 + span * 100 / 120, false);
+            if(t >= 5200) finish(now);
+            break;
+        }
+        case SettleList:   /* back to the dial with the knob: Previous is the last row */
+            if(acts_ < 12 && t >= static_cast<uint32_t>(acts_) * 60) {
+                ui_.handle(InputEvent::rotate(1));
+                acts_++;
+            }
+            else if(acts_ == 12 && t >= 1200) {
+                ui_.handle(InputEvent::press());
+                acts_++;
+            }
+            if(t >= 2500) finish(now);
+            break;
         case FullRedraw:   /* the worst case: every frame redraws the whole screen */
             lv_obj_invalidate(lv_screen_active());
             if(t >= 3000) finish(now);
@@ -194,6 +262,46 @@ void Bench::step(uint32_t now)
         default:
             break;
     }
+}
+
+/* ------------------------------------------------------------------ Finger */
+
+void Bench::fingerReadCb(lv_indev_t * indev, lv_indev_data_t * data)
+{
+    auto * b = static_cast<Bench *>(lv_indev_get_user_data(indev));
+    data->point.x = b->fx_;
+    data->point.y = b->fy_;
+    data->state = b->fdown_ ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
+    if(b->fnew_ && b->fdown_) b->meter_.fingerRead(b->fset_us_);
+    b->fnew_ = false;
+}
+
+void Bench::finger(int32_t x, int32_t y, bool down)
+{
+    if(!finger_) {
+        finger_ = lv_indev_create();
+        lv_indev_set_type(finger_, LV_INDEV_TYPE_POINTER);
+        lv_indev_set_user_data(finger_, this);
+        lv_indev_set_read_cb(finger_, fingerReadCb);
+        lv_timer_set_period(lv_indev_get_read_timer(finger_), 10);   // as LvglPort::addTouch
+    }
+    if(x == fx_ && y == fy_ && down == fdown_) return;
+    fx_ = x;
+    fy_ = y;
+    fdown_ = down;
+    fset_us_ = meter_.nowUs();
+    fnew_ = true;
+}
+
+/* 30..80 F swept clockwise from 135 degrees (layout_round), at 80/240 of the screen from the middle */
+void Bench::fingerOnRing(float temp_f, bool down)
+{
+    lv_display_t * d = lv_display_get_default();
+    const float n = static_cast<float>(d ? lv_display_get_horizontal_resolution(d) : 480);
+    const float a = (135.0f + 270.0f * (temp_f - 30.0f) / 50.0f) * 3.14159265f / 180.0f;
+    const float r = 80.0f * n / 240.0f;
+    finger(static_cast<int32_t>(std::lround(n / 2.0f + r * std::cos(a))),
+           static_cast<int32_t>(std::lround(n / 2.0f + r * std::sin(a))), down);
 }
 
 /* ------------------------------------------------------------------ Layers */
@@ -240,7 +348,7 @@ bool Bench::layersStep(uint32_t now)
             if(lv_obj_has_flag(c, LV_OBJ_FLAG_HIDDEN)) continue;
             parts_[nparts_] = c;
             depth_[nparts_++] = 1;
-            const uint32_t nc = lv_obj_get_child_count(c);
+            const uint32_t nc = lv_obj_get_child_count(c) <= 8 ? lv_obj_get_child_count(c) : 0;   // not tiled ones
             for(uint32_t j = 0; j < nc && nparts_ < kMaxParts; j++) {
                 lv_obj_t * g = lv_obj_get_child(c, static_cast<int32_t>(j));
                 if(lv_obj_has_flag(g, LV_OBJ_FLAG_HIDDEN)) continue;
