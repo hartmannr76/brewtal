@@ -41,6 +41,7 @@ struct FrameWindow {
     uint32_t max_us = 0;
     uint64_t inv_px = 0;        // area invalidated (overlaps count twice)
     uint64_t rendered_px = 0;   // area rendered and flushed
+    uint64_t wait_us = 0;       // time the renderer sat waiting for the panel to take a buffer
     void clear() { *this = FrameWindow{}; }
 };
 
@@ -72,6 +73,8 @@ private:
     int64_t start_us_ = 0;
     bool rendered_ = false;
     uint64_t frame_px_ = 0;
+    int64_t wait_start_us_ = 0;
+    uint64_t frame_wait_us_ = 0;
     uint32_t frames_ = 0, last_us_ = 0;
     CostModel model_;
     bool modelled_ = false;
@@ -94,9 +97,23 @@ public:
 
 private:
     enum Phase : int { Warmup, Idle, TurnUp, SettleUp, TurnDown, SettleDown, Spin, SettleSpin, Menu, FullRedraw,
-                       kPhaseCount };
+                       Layers, kPhaseCount };
     void begin(Phase p, uint32_t now);
     void finish(uint32_t now);
+    bool layersStep(uint32_t now);   // true when every layer case ran
+    void layersApply(bool hide);
+
+    /* Layers: the home screen redrawn in full with parts of it hidden, to price each part.
+       Cases: everything, nothing (the screen's own black fill), each top-level part alone,
+       then everything but one part (top-level parts and their children). */
+    static constexpr int kMaxParts = 48;
+    static constexpr uint32_t kCaseMs = 1500;
+    lv_obj_t * parts_[kMaxParts] = {};
+    int depth_[kMaxParts] = {};
+    int nparts_ = 0;
+    int case_ = -1;       // -1: not started
+    uint32_t case_t0_ = 0;
+    uint32_t rehides_ = 0;   // parts the UI showed again mid-case (that case's numbers are suspect)
 
     app::UiBridge & ui_;
     FrameMeter & meter_;

@@ -40,6 +40,13 @@ void FrameMeter::onEvent(lv_event_t * e)
             m->start_us_ = m->micros_ ? m->micros_() : 0;
             m->rendered_ = false;
             m->frame_px_ = 0;
+            m->frame_wait_us_ = 0;
+            break;
+        case LV_EVENT_FLUSH_WAIT_START:
+            m->wait_start_us_ = m->micros_ ? m->micros_() : 0;
+            break;
+        case LV_EVENT_FLUSH_WAIT_FINISH:
+            if(m->micros_) m->frame_wait_us_ += static_cast<uint64_t>(m->micros_() - m->wait_start_us_);
             break;
         case LV_EVENT_FLUSH_START: {
             const auto * a = static_cast<const lv_area_t *>(lv_event_get_param(e));
@@ -69,6 +76,7 @@ void FrameMeter::onEvent(lv_event_t * e)
                 w->frames++;
                 w->sum_us += us;
                 w->rendered_px += m->frame_px_;
+                w->wait_us += m->frame_wait_us_;
                 if(us > w->max_us) w->max_us = us;
             }
             break;
@@ -82,7 +90,7 @@ void FrameMeter::onEvent(lv_event_t * e)
 
 namespace {
 const char * const kName[] = { "warmup", "idle", "turn_up", "settle", "turn_down", "settle", "spin", "settle",
-                               "menu", "full_redraw" };
+                               "menu", "full_redraw", "layers" };
 constexpr uint32_t kStepMs = 300;    // knob detents, like a steady hand
 constexpr int kSteps = 16;           // 8 F in half-degree steps
 constexpr uint32_t kSpinMs = 60;     // a quick flick: detents faster than frames
@@ -107,7 +115,7 @@ void Bench::begin(Phase p, uint32_t now)
 
 void Bench::finish(uint32_t now)
 {
-    const bool measured = phase_ != Warmup && phase_ != SettleUp && phase_ != SettleDown && phase_ != SettleSpin;
+    const bool measured = phase_ != Warmup && phase_ != SettleUp && phase_ != SettleDown && phase_ != SettleSpin && phase_ != Layers;
     if(measured) {
         const uint32_t ms = now - t0_;
         char line[200];
@@ -180,9 +188,125 @@ void Bench::step(uint32_t now)
             lv_obj_invalidate(lv_screen_active());
             if(t >= 3000) finish(now);
             break;
+        case Layers:
+            if(layersStep(now)) finish(now);
+            break;
         default:
             break;
     }
+}
+
+/* ------------------------------------------------------------------ Layers */
+
+/* Hides (or shows again) what the current case leaves out. Re-applied every step, since the
+ * layout may show a part again on a model change; those are counted. */
+void Bench::layersApply(bool hide)
+{
+    lv_obj_t * scr = lv_screen_active();
+    lv_obj_t * root = lv_obj_get_child_count(scr) ? lv_obj_get_child(scr, 0) : nullptr;
+    if(!root) return;
+    auto set = [&](lv_obj_t * o, bool h) {
+        if(h && !lv_obj_has_flag(o, LV_OBJ_FLAG_HIDDEN)) {
+            lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
+            return true;
+        }
+        if(!h) lv_obj_remove_flag(o, LV_OBJ_FLAG_HIDDEN);
+        return false;
+    };
+    int fixed = 0;
+    if(case_ == 1) fixed += set(root, hide);   // nothing: the screen's own fill
+    const int nonly = [&] { int n = 0; for(int i = 0; i < nparts_; i++) n += depth_[i] == 1; return n; }();
+    if(case_ >= 2 && case_ < 2 + nonly) {   // one top-level part alone
+        int k = case_ - 2, seen = 0;
+        for(int i = 0; i < nparts_; i++)
+            if(depth_[i] == 1 && seen++ != k) fixed += set(parts_[i], hide);
+    }
+    else if(case_ >= 2 + nonly && case_ < 2 + nonly + nparts_) {   // all but one part
+        fixed += set(parts_[case_ - 2 - nonly], hide);
+    }
+    if(hide && fixed && case_t0_ != 0xFFFFFFFFu) rehides_ += fixed;
+}
+
+bool Bench::layersStep(uint32_t now)
+{
+    if(case_ < 0) {   /* list the parts that are showing now: root's children and theirs */
+        lv_obj_t * scr = lv_screen_active();
+        lv_obj_t * root = lv_obj_get_child_count(scr) ? lv_obj_get_child(scr, 0) : nullptr;
+        nparts_ = 0;
+        if(!root) return true;
+        const uint32_t n = lv_obj_get_child_count(root);
+        for(uint32_t i = 0; i < n && nparts_ < kMaxParts; i++) {
+            lv_obj_t * c = lv_obj_get_child(root, static_cast<int32_t>(i));
+            if(lv_obj_has_flag(c, LV_OBJ_FLAG_HIDDEN)) continue;
+            parts_[nparts_] = c;
+            depth_[nparts_++] = 1;
+            const uint32_t nc = lv_obj_get_child_count(c);
+            for(uint32_t j = 0; j < nc && nparts_ < kMaxParts; j++) {
+                lv_obj_t * g = lv_obj_get_child(c, static_cast<int32_t>(j));
+                if(lv_obj_has_flag(g, LV_OBJ_FLAG_HIDDEN)) continue;
+                parts_[nparts_] = g;
+                depth_[nparts_++] = 2;
+            }
+        }
+        char line[160];
+        for(int i = 0; i < nparts_; i++) {
+            lv_area_t a;
+            lv_obj_get_coords(parts_[i], &a);
+            std::snprintf(line, sizeof(line), "BENCH part=%d depth=%d parent=%d x=%d y=%d w=%d h=%d children=%u opa=%u", i,
+                          depth_[i], depth_[i] == 1 ? -1 : [&] { for(int k = i; k >= 0; k--) if(depth_[k] == 1) return k; return -1; }(),
+                          static_cast<int>(a.x1), static_cast<int>(a.y1), static_cast<int>(lv_area_get_width(&a)),
+                          static_cast<int>(lv_area_get_height(&a)), static_cast<unsigned>(lv_obj_get_child_count(parts_[i])),
+                          static_cast<unsigned>(lv_obj_get_style_opa(parts_[i], LV_PART_MAIN)));
+            log_(line);
+        }
+        case_ = 0;
+        case_t0_ = now;
+        rehides_ = 0;
+        win_.clear();
+    }
+    int nonly = 0;
+    for(int i = 0; i < nparts_; i++) nonly += depth_[i] == 1;
+    const int ncases = 2 + nonly + nparts_;
+
+    layersApply(true);
+    lv_obj_invalidate(lv_screen_active());
+    if(now - case_t0_ < kCaseMs) return false;
+
+    /* this case is done: report it, undo it, start the next */
+    char what[24];
+    if(case_ == 0) std::snprintf(what, sizeof(what), "all");
+    else if(case_ == 1) std::snprintf(what, sizeof(what), "none");
+    else if(case_ < 2 + nonly) {
+        int k = case_ - 2, seen = 0, idx = -1;
+        for(int i = 0; i < nparts_ && idx < 0; i++)
+            if(depth_[i] == 1 && seen++ == k) idx = i;
+        std::snprintf(what, sizeof(what), "only_%d", idx);
+    }
+    else std::snprintf(what, sizeof(what), "without_%d", case_ - 2 - nonly);
+    const uint32_t ms = now - case_t0_, f = win_.frames;
+    char line[200];
+    std::snprintf(line, sizeof(line),
+                  "BENCH layer=%s frames=%u fps=%.1f avg_ms=%.1f wait_ms=%.1f draw_ms=%.1f px_per_frame=%u rehides=%u", what,
+                  static_cast<unsigned>(f), ms ? f * 1000.0 / ms : 0.0, f ? win_.sum_us / 1000.0 / f : 0.0,
+                  f ? win_.wait_us / 1000.0 / f : 0.0, f ? (win_.sum_us - win_.wait_us) / 1000.0 / f : 0.0,
+                  static_cast<unsigned>(f ? win_.rendered_px / f : 0), static_cast<unsigned>(rehides_));
+    log_(line);
+    layersApply(false);
+    case_++;
+    case_t0_ = now;
+    rehides_ = 0;
+    win_.clear();
+    if(case_ < ncases) {
+        /* the first step of a case hides its parts: not a re-hide */
+        const uint32_t keep = case_t0_;
+        case_t0_ = 0xFFFFFFFFu;
+        layersApply(true);
+        case_t0_ = keep;
+        lv_obj_invalidate(lv_screen_active());
+        return false;
+    }
+    lv_obj_invalidate(lv_screen_active());
+    return true;
 }
 
 }  // namespace brew::bench
