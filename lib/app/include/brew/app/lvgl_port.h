@@ -19,6 +19,7 @@ public:
 
     /** Creates a pointer indev fed by pushTouch(). */
     lv_indev_t * addTouch();
+    static constexpr uint32_t kTouchReadMs = 10;   // how often LVGL reads the touch queue
 
     /** Queue a TouchDown/Move/Up for the indev (call from the LVGL task). */
     void pushTouch(const InputEvent & e) { touch_.push(e); }

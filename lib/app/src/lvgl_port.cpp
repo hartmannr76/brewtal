@@ -48,6 +48,9 @@ lv_indev_t * LvglPort::addTouch()
     lv_indev_set_user_data(t, this);
     lv_indev_set_read_cb(t, touchCb);
     lv_indev_set_display(t, disp_);
+    /* LVGL reads an indev every LV_DEF_REFR_PERIOD (33 ms) by default: on average 16 ms between
+     * the finger moving and LVGL knowing. The input task queues touch every 10 ms; read as often. */
+    lv_timer_set_period(lv_indev_get_read_timer(t), kTouchReadMs);
     return t;
 }
 

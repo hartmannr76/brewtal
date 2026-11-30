@@ -73,8 +73,10 @@ void kit_set_hidden(lv_obj_t * o, bool h);
 lv_obj_t * kit_plain(lv_obj_t * parent);
 lv_obj_t * kit_canvas(lv_obj_t * parent, void * buf, int32_t w, int32_t h, lv_color_format_t cf);
 
+/** Sets the opacity (an lv_anim exec callback); at 0 the object is also hidden, and shown again
+    when it goes above 0. */
 void kit_opa_exec(void * o, int32_t v);
-/** Animate an object's opacity to `to` (unhides it first when fading in). */
+/** Animate an object's opacity to `to` (unhides it first when fading in; hidden once at 0). */
 void kit_fade_to(lv_obj_t * o, lv_opa_t to, uint32_t ms);
 /** Slow endless pulse (the status dot). */
 void kit_breathe(lv_obj_t * o);

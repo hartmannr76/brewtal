@@ -36,9 +36,16 @@
 #define RING_R    DS(113)
 #define G_Y0      ((int32_t)DS(146))       /* top of graph canvas */
 #define G_H       (DISP - G_Y0)
-#define ROW_H     DC(42)                   /* list rows: distance between rows on the wheel */
+#define ROW_H     DC(42)                   /* list rows: one row's height on the wheel */
+#define LIST_ROWS 4                        /* the list's scroll area: this many rows tall, centred */
 #define T_SLOP    DC(7)                    /* touch: movement beyond this is a drag, not a tap */
-#define T_RING_IN DS(80)                   /* touch: the ring band starts this far from the centre */
+/* The ring's touch input: an lv_arc of radius RING_TOUCH_R whose click area reaches the bezel, so
+ * it receives every touch on the dial (lv_arc's own "not inside the ring" test only runs with
+ * LV_OBJ_FLAG_ADV_HITTEST). lv_arc drags only beyond 3/4 of its radius: that is the ring band,
+ * RING_BAND_IN out to the edge. The panel's touch is unreliable right at the bezel, where the ring
+ * is drawn, so the band reaches well inside it. Inside the band is the middle of the dial. */
+#define RING_TOUCH_R DS(91)
+#define RING_BAND_IN (RING_TOUCH_R * 0.75f)
 
 /* ------------------------------------------------------------------ */
 /* State: the model it draws, plus presentation state only            */
@@ -74,13 +81,15 @@ static struct {
     lv_obj_t * sub_lbl;
     kit_numview_t big;
     kit_rows_t rows;
-    int32_t wheel_pos; /* selected row * 256, animated */
+    lv_obj_t * list_sc;    /* LVGL scroll container holding the rows (snaps a row to the centre) */
+    bool list_sync;        /* the scroll is telling the model which row is centred: don't scroll back */
+    bool list_finger;      /* the list's scroll was started by a finger (not the knob's animation) */
 
-    /* touch: what the finger that's down is doing */
-    enum { T_NONE, T_TAP, T_RING, T_LIST } t_mode;
-    lv_point_t t_start;
-    int32_t t_wheel0;  /* wheel_pos when a list drag started */
-    bool t_moved;      /* past the slop: a drag, not a tap */
+    /* touch on the ring: an invisible lv_arc over the dial does the angle maths */
+    lv_obj_t * ring_in;
+    lv_point_t ring_p0;    /* where the finger went down */
+    bool ring_moved;       /* it moved past T_SLOP: a drag (else it's a tap) */
+    bool ring_band;        /* it went down in the ring band (else in the middle of the dial) */
 
     lv_timer_t * graph_t;
 } U;
@@ -114,6 +123,17 @@ static void ring_place(lv_obj_t * o, float frac, float r)
     lv_obj_align(o, LV_ALIGN_CENTER, (int32_t)lroundf(r * cosf(ang)), (int32_t)lroundf(r * sinf(ang)));
 }
 
+#define RING_STEPS 1000   /* ring_in's value range: frac * RING_STEPS */
+
+/* Keep the ring's touch input at the value shown, so lv_arc's jump protection (no leaping across
+ * the gap at the bottom) starts from the right angle. Not while a finger is on it: it's the source. */
+static void ring_in_sync(float frac)
+{
+    if(!U.ring_in || lv_obj_has_state(U.ring_in, LV_STATE_PRESSED)) return;
+    const int32_t v = (int32_t)lroundf(frac * (float)RING_STEPS);
+    if(lv_arc_get_value(U.ring_in) != v) lv_arc_set_value(U.ring_in, v);
+}
+
 static void update_ring(void)
 {
     if(M->view == BREW_VIEW_EDIT) {   /* the value being edited, as an arc from the scale's start */
@@ -123,6 +143,7 @@ static void update_ring(void)
         const lv_value_precise_t e0 = (lv_value_precise_t)A0, e1 = (lv_value_precise_t)norm_deg(A0 + SWEEP * f);
         kit_arc_set_angles(U.arc, e0, e1);
         kit_arc_set_angles(U.arc_glow, e0, e1);
+        ring_in_sync(f);
         return;
     }
     const float target = M->setting ? M->draft_f : M->sp_f[M->mode];
@@ -148,6 +169,7 @@ static void update_ring(void)
 
     ring_place(U.target, bt, RING_R);
     ring_place(U.now, bn, RING_R);
+    ring_in_sync(bt);
 
     /* the number: whole degrees when the target is whole, tenths while adjusting */
     const float d = brew_model_to_disp(M, target);
@@ -174,6 +196,7 @@ static void update_visibility(void)
     kit_set_hidden(U.wifi.root, !wifi && lv_obj_get_style_opa(U.wifi.root, 0) == 0 && !lv_anim_get(U.wifi.root, kit_opa_exec));
 
     const bool ring = home || M->view == BREW_VIEW_EDIT;   /* the editor shows its value on the ring */
+    kit_set_hidden(U.ring_in, !ring);                       /* its touch input goes with it */
     kit_fade_to(U.arc, ring ? LV_OPA_COVER : LV_OPA_TRANSP, BREW_FADE_MS);
     kit_fade_to(U.arc_glow, ring ? LV_OPA_COVER : LV_OPA_TRANSP, BREW_FADE_MS);
     kit_fade_to(U.ticks5, home ? LV_OPA_COVER : LV_OPA_TRANSP, BREW_FADE_MS);
@@ -200,43 +223,52 @@ static void update_menu_items(void)
     kit_set_hidden(U.list_note, note[0] == '\0');
 }
 
-static void layout_wheel(void)
+/* Watch-style wheel: the row in the middle is full strength, its neighbours fade out with
+ * their distance from the middle. Depth comes from opacity + weight rather than
+ * transform_scale: in LVGL 9.3 transformed rows that scroll in from outside their parent
+ * render clipped. Only opacity changes here: hiding a row would reflow the scroll list. */
+static void wheel_style(void)
 {
-    /* Watch-style wheel: the centred row is full strength, neighbours fade out.
-     * Depth comes from opacity + weight rather than transform_scale: in LVGL 9.3
-     * transformed rows that scroll in from outside their parent render clipped. */
-    const float pos = (float)U.wheel_pos / 256.0f;
-    for(int i = 0; i < BREW_LIST_MAX; i++) {
-        const float o = (float)i - pos, ao = fabsf(o);
+    lv_area_t sc;
+    lv_obj_get_coords(U.list_sc, &sc);
+    const int32_t mid = (sc.y1 + sc.y2) / 2;
+    for(int i = 0; i < U.rows.count && i < BREW_LIST_MAX; i++) {
+        lv_area_t a;
+        lv_obj_get_coords(U.rows.item[i], &a);
+        const float ao = fabsf((float)((a.y1 + a.y2) / 2 - mid) / (float)ROW_H);
         float op = 1.0f - 0.5f * ao;
         if(op < 0.0f) op = 0.0f;
         op = op * op * (3.0f - 2.0f * op); /* smoothstep: crisper falloff */
-        lv_obj_align(U.rows.item[i], LV_ALIGN_CENTER, 0, (int32_t)lroundf(o * (float)ROW_H));
-        lv_obj_set_style_opa(U.rows.item[i], (lv_opa_t)lroundf(op * 255.0f), 0);
-        kit_set_hidden(U.rows.item[i], op <= 0.01f || i >= U.rows.count);
+        const lv_opa_t v = (lv_opa_t)lroundf(op * 255.0f);
+        if(lv_obj_get_style_opa(U.rows.item[i], 0) != v) lv_obj_set_style_opa(U.rows.item[i], v, 0);
     }
 }
 
-static void wheel_exec(void * v, int32_t x)
+/* The row whose centre is nearest the middle of the scroll area. */
+static int list_centred_row(void)
 {
-    LV_UNUSED(v);
-    U.wheel_pos = x;
-    layout_wheel();
+    const int32_t y = lv_obj_get_scroll_y(U.list_sc);
+    int i = (int)((y + ROW_H / 2) / ROW_H);
+    if(i < 0) i = 0;
+    if(i > U.rows.count - 1) i = U.rows.count - 1;
+    return i;
 }
 
-static void wheel_animate_to(int idx)
+static void list_select_centred(void)
 {
-    lv_anim_delete(&U.wheel_pos, wheel_exec);
-    lv_anim_t a;
-    lv_anim_init(&a);
-    lv_anim_set_var(&a, &U.wheel_pos);
-    lv_anim_set_exec_cb(&a, wheel_exec);
-    lv_anim_set_values(&a, U.wheel_pos, idx * 256);
-    lv_anim_set_duration(&a, 320);
-    lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
-    lv_anim_start(&a);
+    const int i = list_centred_row();
+    if(i == M->list_idx) return;
+    U.list_sync = true;   /* the model follows the finger; the scroll mustn't chase the model */
+    brew_ui_list_select(i);
+    U.list_sync = false;
 }
 
+static void list_scroll_to(int idx, lv_anim_enable_t anim)
+{
+    lv_obj_update_layout(U.list_sc);   /* rows may have just been added or removed */
+    lv_obj_scroll_to_y(U.list_sc, (int32_t)idx * ROW_H, anim);
+    wheel_style();
+}
 
 static void refresh(bool animate)
 {
@@ -295,11 +327,16 @@ static lv_obj_t * make_view(lv_obj_t * parent, int32_t pad_top, int32_t gap)
 }
 
 /* ---- touch ----------------------------------------------------------
- * A tap (no movement past T_SLOP) is the knob press, except on a list row: that row's press.
- * A drag that starts on the ring (home or editor) sets the target / edited value under the
- * finger; on a list it scrolls the wheel. The rules are the model's (brew_ui_touch_*); this
- * only turns positions into what they point at. */
-
+ * LVGL does the gestures; this only routes them to the model (brew_ui_*):
+ *   - the dial (home, editor): an invisible lv_arc (ring_in) gets every touch. One that starts in
+ *     the ring band (RING_BAND_IN out) only ever drags: its value, where the finger is along the
+ *     ring, is applied once the finger has moved past T_SLOP, and lifting commits it (home); if it
+ *     doesn't move it does nothing. One that starts in the middle is the knob press when it's a
+ *     tap, and nothing when it drags.
+ *   - lists: an LVGL scroll container (list_sc) with centre snapping and momentum. The row that
+ *     ends up in the middle is selected; a tap (LVGL sends no click after a scroll) opens the
+ *     row under the finger.
+ *   - anywhere else a tap is the knob press (on a list, only rows act). */
 static lv_point_t touch_point(void)
 {
     lv_point_t p = { 0, 0 };
@@ -308,102 +345,81 @@ static lv_point_t touch_point(void)
     return p;
 }
 
-/* Where on the ring (0..1 along the sweep) the point is; false in the gap at the bottom. */
-static bool ring_frac(lv_point_t p, float * frac)
-{
-    const float dx = (float)p.x - (float)DISP / 2.0f, dy = (float)p.y - (float)DISP / 2.0f;
-    const float rel = norm_deg(atan2f(dy, dx) * 180.0f / 3.14159265f - A0);
-    if(rel <= SWEEP) {
-        *frac = rel / SWEEP;
-        return true;
-    }
-    *frac = rel - SWEEP < (360.0f - SWEEP) / 2.0f ? 1.0f : 0.0f;   /* nearer end */
-    return false;
-}
-
-static bool on_ring(lv_point_t p)
-{
-    const float dx = (float)p.x - (float)DISP / 2.0f, dy = (float)p.y - (float)DISP / 2.0f;
-    float f;
-    return sqrtf(dx * dx + dy * dy) >= T_RING_IN && ring_frac(p, &f);
-}
-
-static void ring_drag(lv_point_t p)
-{
-    float f;
-    ring_frac(p, &f);   /* in the gap: clamps to the nearer end */
-    if(M->view == BREW_VIEW_HOME) brew_ui_touch_target(f);
-    else if(M->view == BREW_VIEW_EDIT) brew_ui_touch_edit(f);
-}
-
-static void list_drag(lv_point_t p)
-{
-    const int n = brew_model_list_count(M);
-    int32_t pos = U.t_wheel0 - (int32_t)((p.y - U.t_start.y) * 256 / ROW_H);
-    if(pos < 0) pos = 0;
-    if(pos > (n - 1) * 256) pos = (n - 1) * 256;
-    U.wheel_pos = pos;
-    layout_wheel();
-    brew_ui_list_select((pos + 128) / 256);   /* the row in the middle is the selected one */
-}
-
-/* The list row under a tap, or -1. Rows sit ROW_H apart around the centre; only the ones shown
- * (within 1.5 rows of it) count. */
-static int list_row_at(lv_point_t p)
-{
-    const float pos = (float)U.wheel_pos / 256.0f;
-    const float o = (float)(p.y - DISP / 2) / (float)ROW_H;
-    const int i = (int)lroundf(pos + o);
-    if(i < 0 || i >= brew_model_list_count(M) || fabsf((float)i - pos) > 1.5f) return -1;
-    return i;
-}
-
-static void touch_cb(lv_event_t * e)
+static void ring_touch_cb(lv_event_t * e)
 {
     const lv_event_code_t code = lv_event_get_code(e);
     const lv_point_t p = touch_point();
     if(code == LV_EVENT_PRESSED) {
-        U.t_start = p;
-        U.t_moved = false;
-        if(M->view == BREW_VIEW_LIST) {
-            U.t_mode = T_LIST;
-            U.t_wheel0 = U.wheel_pos;
-        }
-        else if((M->view == BREW_VIEW_HOME || M->view == BREW_VIEW_EDIT) && on_ring(p)) U.t_mode = T_RING;
-        else U.t_mode = T_TAP;
+        const float dx = (float)(p.x - DISP / 2), dy = (float)(p.y - DISP / 2);
+        U.ring_p0 = p;
+        U.ring_moved = false;
+        U.ring_band = dx * dx + dy * dy >= RING_BAND_IN * RING_BAND_IN;
         return;
     }
-    if(U.t_mode == T_NONE) return;
-    if(code == LV_EVENT_PRESSING) {
-        if(!U.t_moved && (LV_ABS(p.x - U.t_start.x) > T_SLOP || LV_ABS(p.y - U.t_start.y) > T_SLOP)) {
-            U.t_moved = true;
-            if(U.t_mode == T_LIST) lv_anim_delete(&U.wheel_pos, wheel_exec);
-        }
-        if(!U.t_moved) return;
-        if(U.t_mode == T_RING) ring_drag(p);
-        else if(U.t_mode == T_LIST) list_drag(p);
+    if(code == LV_EVENT_PRESSING && !U.ring_moved &&
+       (LV_ABS(p.x - U.ring_p0.x) > T_SLOP || LV_ABS(p.y - U.ring_p0.y) > T_SLOP))
+        U.ring_moved = true;   /* from here on it's a drag */
+    if(code == LV_EVENT_PRESSING || code == LV_EVENT_VALUE_CHANGED) {
+        if(!U.ring_band || !U.ring_moved) return;
+        const float f = (float)lv_arc_get_value(U.ring_in) / (float)RING_STEPS;
+        if(M->view == BREW_VIEW_HOME) brew_ui_touch_target(f);
+        else if(M->view == BREW_VIEW_EDIT) brew_ui_touch_edit(f);
         return;
     }
-    if(code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
-        const int mode = U.t_mode;
-        const bool moved = U.t_moved;
-        U.t_mode = T_NONE;
-        if(code == LV_EVENT_PRESS_LOST) {
-            if(mode == T_LIST && moved) wheel_animate_to(M->list_idx);
-            return;
+    if(code == LV_EVENT_RELEASED) {
+        /* In the band only a drag acts; a touch that didn't move does nothing (near the bezel the
+         * panel often loses a finger after ~0.1 s, and a cut-short drag mustn't open the menu).
+         * In the middle a tap is the knob press. */
+        if(U.ring_band) {
+            if(U.ring_moved && M->view == BREW_VIEW_HOME) brew_ui_touch_target_done();
         }
-        if(moved) {
-            if(mode == T_RING && M->view == BREW_VIEW_HOME) brew_ui_touch_target_done();
-            else if(mode == T_LIST) wheel_animate_to(M->list_idx);   /* settle on the row */
-            return;
-        }
-        if(mode == T_LIST) {
-            const int i = list_row_at(p);
-            if(i >= 0) brew_ui_list_tap(i);
-            return;
-        }
-        brew_ui_press();   /* a tap anywhere else is the knob press */
+        else if(!U.ring_moved) brew_ui_press();
+        U.ring_moved = false;
+        return;
     }
+    if(code == LV_EVENT_PRESS_LOST) U.ring_moved = false;
+}
+
+static void list_cb(lv_event_t * e)
+{
+    const lv_event_code_t code = lv_event_get_code(e);
+    if(code == LV_EVENT_SCROLL) {
+        wheel_style();
+        lv_indev_t * in = lv_indev_active();   /* set while a finger drags or throws it; not for animations */
+        if(in && lv_indev_get_scroll_obj(in) == U.list_sc) {
+            U.list_finger = true;
+            list_select_centred();
+        }
+        return;
+    }
+    if(code == LV_EVENT_SCROLL_END) {           /* settled (after the snap): the middle row is the one */
+        /* Only after a finger. The knob's scroll animations end here too, including one cut short
+         * by the next knob step, half way: selecting its middle row would undo that step. */
+        if(U.list_finger) list_select_centred();
+        return;
+    }
+    if(code == LV_EVENT_CLICKED) {              /* a tap, not a scroll: the row under the finger */
+        const lv_point_t p = touch_point();
+        lv_area_t sc;
+        lv_obj_get_coords(U.list_sc, &sc);
+        const int32_t mid = (sc.y1 + sc.y2) / 2;
+        for(int i = 0; i < U.rows.count; i++) {
+            lv_area_t a;
+            lv_obj_get_coords(U.rows.item[i], &a);
+            const int32_t cy = (a.y1 + a.y2) / 2;
+            if(LV_ABS(p.y - cy) <= ROW_H / 2 && LV_ABS(cy - mid) <= ROW_H * 3 / 2) {   /* shown rows only */
+                brew_ui_list_tap(i);
+                return;
+            }
+        }
+    }
+}
+
+static void tap_cb(lv_event_t * e)
+{
+    LV_UNUSED(e);
+    if(M->view == BREW_VIEW_LIST) return;   /* on a list only the rows act */
+    brew_ui_press();                         /* a tap anywhere else is the knob press */
 }
 
 static void round_create(lv_obj_t * screen, const brew_model_t * m)
@@ -419,10 +435,7 @@ static void round_create(lv_obj_t * screen, const brew_model_t * m)
     lv_obj_set_size(U.root, DISP, DISP);
     lv_obj_center(U.root);
     lv_obj_add_flag(U.root, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_event_cb(U.root, touch_cb, LV_EVENT_PRESSED, NULL);
-    lv_obj_add_event_cb(U.root, touch_cb, LV_EVENT_PRESSING, NULL);
-    lv_obj_add_event_cb(U.root, touch_cb, LV_EVENT_RELEASED, NULL);
-    lv_obj_add_event_cb(U.root, touch_cb, LV_EVENT_PRESS_LOST, NULL);
+    lv_obj_add_event_cb(U.root, tap_cb, LV_EVENT_CLICKED, NULL);
 
     kit_bg_create(&U.bg, U.root);
 
@@ -585,7 +598,22 @@ static void round_create(lv_obj_t * screen, const brew_model_t * m)
     U.v_menu = kit_plain(U.root);
     lv_obj_set_size(U.v_menu, DISP, DISP);
     lv_obj_set_style_opa(U.v_menu, LV_OPA_TRANSP, 0);
-    kit_rows_create(&U.rows, U.v_menu, DC(44), DC(10), DC(5), false);
+    U.list_sc = lv_obj_create(U.v_menu);
+    lv_obj_remove_style_all(U.list_sc);
+    lv_obj_set_size(U.list_sc, (int32_t)lroundf(DISP * 0.8f), LIST_ROWS * ROW_H);
+    lv_obj_center(U.list_sc);
+    lv_obj_set_flex_flow(U.list_sc, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(U.list_sc, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    /* room above the first row and below the last so either can sit in the middle */
+    lv_obj_set_style_pad_ver(U.list_sc, (LIST_ROWS * ROW_H - ROW_H) / 2, 0);
+    lv_obj_set_scroll_dir(U.list_sc, LV_DIR_VER);
+    lv_obj_set_scroll_snap_y(U.list_sc, LV_SCROLL_SNAP_CENTER);
+    lv_obj_set_scrollbar_mode(U.list_sc, LV_SCROLLBAR_MODE_OFF);
+    lv_obj_add_event_cb(U.list_sc, list_cb, LV_EVENT_SCROLL, NULL);
+    lv_obj_add_event_cb(U.list_sc, list_cb, LV_EVENT_SCROLL_END, NULL);
+    lv_obj_add_event_cb(U.list_sc, list_cb, LV_EVENT_CLICKED, NULL);
+    kit_rows_create(&U.rows, U.list_sc, ROW_H, DC(10), DC(5), false);
+    for(int i = 0; i < BREW_LIST_MAX; i++) lv_obj_add_flag(U.rows.item[i], LV_OBJ_FLAG_SNAPPABLE);
     U.list_title = lv_label_create(U.v_menu);
     lv_obj_set_style_text_font(U.list_title, &brew_font_caps, 0);
     lv_obj_set_style_text_letter_space(U.list_title, (int32_t)lroundf(DS(1.6f)), 0);
@@ -605,12 +633,22 @@ static void round_create(lv_obj_t * screen, const brew_model_t * m)
     /* ---- WiFi setup view ---- */
     kit_wifi_create(&U.wifi, U.root, 0, 0, DISP, DISP, (int32_t)lroundf(DS(80)));
 
+    /* the ring's touch input: invisible, on top (see RING_TOUCH_R) */
+    U.ring_in = lv_arc_create(U.root);
+    lv_obj_remove_style_all(U.ring_in);   /* draws nothing: arc widths 0 */
+    lv_obj_set_size(U.ring_in, (int32_t)lroundf(RING_TOUCH_R * 2.0f), (int32_t)lroundf(RING_TOUCH_R * 2.0f));
+    lv_obj_center(U.ring_in);
+    lv_arc_set_rotation(U.ring_in, 0);
+    lv_arc_set_bg_angles(U.ring_in, (lv_value_precise_t)A0, (lv_value_precise_t)norm_deg(A0 + SWEEP));
+    lv_arc_set_range(U.ring_in, 0, RING_STEPS);
+    lv_obj_set_ext_click_area(U.ring_in, (int32_t)lroundf((float)DISP / 2.0f - RING_TOUCH_R));
+    lv_obj_add_event_cb(U.ring_in, ring_touch_cb, LV_EVENT_ALL, NULL);
+
     U.graph_t = lv_timer_create(graph_timer_cb, 50, NULL);    /* checks; renders per KIT_GRAPH_REDRAW_MS */
 
-    U.wheel_pos = m->list_idx * 256;   /* a live layout swap can land mid-list */
     update_menu_items();
-    layout_wheel();
     refresh(false);
+    list_scroll_to(m->list_idx, LV_ANIM_OFF);   /* a live layout swap can land mid-list */
 }
 
 /* ------------------------------------------------------------------ */
@@ -624,15 +662,17 @@ static void round_update(const brew_model_t * m, uint32_t ch)
     if(ch & BREW_CH_VIEW) {             /* entering a view resets its presentation */
         if(M->view == BREW_VIEW_LIST) {   /* a new list (or back to one): rows refill, no scroll-in */
             update_menu_items();
-            lv_anim_delete(&U.wheel_pos, wheel_exec);
-            U.wheel_pos = M->list_idx * 256;
-            layout_wheel();
+            U.list_finger = false;
+            list_scroll_to(M->list_idx, LV_ANIM_OFF);
         }
     }
     if(ch & (BREW_CH_GRAPH | BREW_CH_GRAPH_LAZY)) U.g.dirty = true;
-    if(ch & BREW_CH_MENU_MOVE) {        /* the wheel animates on its own; nothing else moved */
+    if(ch & BREW_CH_MENU_MOVE) {        /* the wheel scrolls on its own; nothing else moved */
         update_menu_items();
-        if(!(U.t_mode == T_LIST && U.t_moved)) wheel_animate_to(M->list_idx);   /* a drag moves it itself */
+        if(!U.list_sync) {               /* the knob; a finger moves it itself */
+            U.list_finger = false;
+            list_scroll_to(M->list_idx, LV_ANIM_ON);
+        }
     }
     if(!(ch & BREW_CH_REFRESH)) return;  /* e.g. an appended sample: graph_t draws it */
 
@@ -651,7 +691,6 @@ static void round_update(const brew_model_t * m, uint32_t ch)
 
 static void round_destroy(void)
 {
-    lv_anim_delete(&U.wheel_pos, wheel_exec);
     lv_timer_delete(U.graph_t);
     lv_obj_delete(U.root);   /* takes its children's animations with it */
     kit_graph_free(&U.g);

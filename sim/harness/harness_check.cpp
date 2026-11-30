@@ -239,6 +239,73 @@ int main()
         }
         check(bd_turns_to("Settings") == -9999, "back on the dial");
         drain_log();
+
+        /* What the real panel does (CST9217 logs, 2026-11-27): touches right at the bezel, where
+         * the ring is drawn, are reported for only ~0.1 s, so the ring must work from well inside
+         * it; and swipes are quick flicks, ~10 reports over 0.1 s. */
+        auto at_r = [&](double f_, double rr, bool down) {
+            const double a = (135.0 + 270.0 * (f_ - 30.0) / 50.0) * 3.14159265358979 / 180.0;
+            bd_touch(static_cast<int>(std::lround(n / 2.0 + rr * std::cos(a))),
+                     static_cast<int>(std::lround(n / 2.0 + rr * std::sin(a))), down ? 1 : 0);
+            run_ms(16);
+        };
+        const double inside = 80.0 * n / 240.0;   // a third of the way in from the ring
+        at_r(72.0, inside, true);
+        for(double t = 71.5; t >= 69.0; t -= 0.25) at_r(t, inside, true);
+        at_r(69.0, inside, false);
+        run_ms(1500);
+        drain_log();
+        check(std::abs(f(field("state", "sp")) - 69.0) < 0.05, "a drag well inside the bezel sets the target (69 F)");
+
+        at_r(75.0, inside, true);   // a tap in the ring's touch band (on the text), no movement
+        run_ms(80);
+        at_r(75.0, inside, false);
+        run_ms(1500);
+        drain_log();
+        check(std::abs(f(field("state", "sp")) - 69.0) < 0.05, "a tap in the ring's band doesn't change the target...");
+        check(bd_turns_to("Settings") == -9999, "...and doesn't open the menu either");
+        at_r(75.0, 105.0 * n / 240.0, true);   // nor a short touch near the bezel (the panel loses it after ~0.1 s)
+        run_ms(100);
+        at_r(75.0, 105.0 * n / 240.0, false);
+        run_ms(600);
+        check(bd_turns_to("Settings") == -9999 && std::abs(f(field("state", "sp")) - 69.0) < 0.05,
+              "a short touch at the ring does nothing");
+        tap(n / 2, n / 2);   // the middle still opens the menu
+        check(bd_turns_to("Settings") != -9999, "a tap in the middle opens the menu");
+
+        const int sel0 = bd_turns_to("Ferment");
+        for(int i = 0; i <= 10; i++) {   // a flick up: 85 px in 0.1 s, then lift
+            bd_touch(n / 2 + i / 3, n / 2 + 40 - i * 85 / 10, 1);
+            run_ms(10);
+        }
+        bd_touch(n / 2 + 3, n / 2 - 45, 0);
+        run_ms(1500);
+        check(bd_turns_to("Settings") != -9999 && bd_turns_to("Ferment") != -9999, "a flick scrolls the menu without opening a row");
+        check(bd_turns_to("Ferment") < sel0, "...and moved the selection down the list");
+
+        /* a quick knob spin on a list: each detent cuts the last scroll animation (400 ms, ease
+           out) short before half way, and LVGL reports that as the scroll ending there; picking
+           the row in the middle then would undo the step */
+        bd_turn(bd_turns_to("Ferment"));   // from the top row...
+        run_ms(1000);
+        const int s0 = bd_turns_to("Settings");
+        const int dir = 1, steps = s0;     // ...spin down to Settings
+        check(steps >= 3, "the spin goes over several rows");
+        for(int i = 0; i < steps; i++) {
+            bd_turn(dir);
+            run_ms(40);
+        }
+        run_ms(1000);
+        check(bd_turns_to("Settings") == s0 - dir * steps, "quick knob steps on a list all count");
+        for(int i = 0; i < 1; i++) {
+            const int d = bd_turns_to("Previous");
+            if(d != -9999 && d != 0) bd_turn(d);
+            run_ms(200);
+            bd_click();
+            run_ms(500);
+        }
+        check(bd_turns_to("Settings") == -9999, "back on the dial");
+        drain_log();
     }
 
     std::printf("square-panel keys: tap up, hold up, select\n");

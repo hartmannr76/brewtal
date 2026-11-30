@@ -88,7 +88,21 @@ lv_obj_t * kit_canvas(lv_obj_t * parent, void * buf, int32_t w, int32_t h, lv_co
     return c;
 }
 
-void kit_opa_exec(void * o, int32_t v) { lv_obj_set_style_opa((lv_obj_t *)o, (lv_opa_t)v, 0); }
+/* Fully transparent objects are hidden too: LVGL still walks a transparent object and its
+ * children for every strip of every frame it overlaps (the invisible menu cost ~12 ms per full
+ * redraw), and a hidden one also can't take touches. LV_OBJ_FLAG_USER_1 marks "hidden because
+ * transparent", so only those are shown again as they fade back in. */
+#define KIT_HIDDEN_TRANSP LV_OBJ_FLAG_USER_1
+
+void kit_opa_exec(void * o, int32_t v)
+{
+    lv_obj_t * obj = (lv_obj_t *)o;
+    if(lv_obj_get_style_opa(obj, 0) != (lv_opa_t)v) lv_obj_set_style_opa(obj, (lv_opa_t)v, 0);
+    if(v == 0) {
+        if(!lv_obj_has_flag(obj, LV_OBJ_FLAG_HIDDEN)) lv_obj_add_flag(obj, LV_OBJ_FLAG_HIDDEN | KIT_HIDDEN_TRANSP);
+    }
+    else if(lv_obj_has_flag(obj, KIT_HIDDEN_TRANSP)) lv_obj_remove_flag(obj, LV_OBJ_FLAG_HIDDEN | KIT_HIDDEN_TRANSP);
+}
 
 void kit_fade_to(lv_obj_t * o, lv_opa_t to, uint32_t ms)
 {
@@ -100,8 +114,11 @@ void kit_fade_to(lv_obj_t * o, lv_opa_t to, uint32_t ms)
     if(run && run->end_value == to) return;
     lv_anim_delete(o, kit_opa_exec);
     lv_opa_t from = lv_obj_get_style_opa(o, 0);
-    if(to > 0 && lv_obj_has_flag(o, LV_OBJ_FLAG_HIDDEN)) lv_obj_remove_flag(o, LV_OBJ_FLAG_HIDDEN);
-    if(from == to) return;
+    if(to > 0 && lv_obj_has_flag(o, LV_OBJ_FLAG_HIDDEN)) lv_obj_remove_flag(o, LV_OBJ_FLAG_HIDDEN | KIT_HIDDEN_TRANSP);
+    if(from == to || ms == 0) {   /* no fade (BREW_FADE_MS=0): set it now, hidden at 0 */
+        kit_opa_exec(o, to);
+        return;
+    }
     lv_anim_t a;
     lv_anim_init(&a);
     lv_anim_set_var(&a, o);
@@ -294,7 +311,7 @@ static void bg_idle_cb(lv_timer_t * t)
 static void bg_fade_done(kit_bg_t * b)
 {
     const int nf = 1 - b->front;
-    lv_obj_set_style_opa(b->bg[b->front], LV_OPA_TRANSP, 0);
+    kit_opa_exec(b->bg[b->front], LV_OPA_TRANSP);   /* hides at 0, shows again above */
     lv_obj_move_to_index(b->bg[nf], 0);
     lv_obj_move_to_index(b->bg[b->front], 1);
     b->front = nf;
@@ -311,7 +328,7 @@ void kit_bg_create(kit_bg_t * b, lv_obj_t * parent)
         b->bg[i] = kit_canvas(parent, bg_get(0), KIT_DISP, KIT_DISP, LV_COLOR_FORMAT_RGB565);
         lv_obj_set_pos(b->bg[i], 0, 0);
     }
-    lv_obj_set_style_opa(b->bg[1], LV_OPA_TRANSP, 0);
+    kit_opa_exec(b->bg[1], LV_OPA_TRANSP);   /* hides at 0, shows again above */
 }
 
 void kit_bg_show(kit_bg_t * b, brew_vstate_t vs, bool animate)
@@ -322,7 +339,7 @@ void kit_bg_show(kit_bg_t * b, brew_vstate_t vs, bool animate)
     /* finish an in-flight fade first */
     if(lv_anim_get(b->bg[back], kit_opa_exec)) {
         lv_anim_delete(b->bg[back], kit_opa_exec);
-        lv_obj_set_style_opa(b->bg[back], LV_OPA_COVER, 0);
+        kit_opa_exec(b->bg[back], LV_OPA_COVER);   /* hides at 0, shows again above */
         bg_fade_done(b);
         kit_bg_show(b, vs, animate);
         return;
@@ -335,7 +352,7 @@ void kit_bg_show(kit_bg_t * b, brew_vstate_t vs, bool animate)
     }
     lv_canvas_set_buffer(b->bg[back], bg_get(gid), KIT_DISP, KIT_DISP, LV_COLOR_FORMAT_RGB565);
     lv_obj_invalidate(b->bg[back]);
-    lv_obj_set_style_opa(b->bg[back], LV_OPA_TRANSP, 0);
+    kit_opa_exec(b->bg[back], LV_OPA_TRANSP);   /* hides at 0, shows again above */
     lv_anim_t a;
     lv_anim_init(&a);
     lv_anim_set_var(&a, b->bg[back]);
