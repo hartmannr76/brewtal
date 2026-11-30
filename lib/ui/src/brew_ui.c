@@ -101,6 +101,7 @@ void brew_ui_set_tuning(float heat_diff_f, float cool_diff_f, int heat_delay_s, 
 void brew_ui_encoder(int detents) { apply(brew_model_encoder(&S.m, detents)); }
 void brew_ui_press(void) { apply(brew_model_press(&S.m)); }
 void brew_ui_touch_target(float frac) { apply(brew_model_touch_target(&S.m, frac)); }
+void brew_ui_touch_hold(void) { apply(brew_model_touch_hold(&S.m)); }
 void brew_ui_touch_target_done(void) { apply(brew_model_commit(&S.m)); }
 void brew_ui_touch_edit(float frac) { apply(brew_model_touch_edit(&S.m, frac)); }
 void brew_ui_list_select(int i) { apply(brew_model_list_select(&S.m, i)); }

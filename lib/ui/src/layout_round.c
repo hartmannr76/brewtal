@@ -38,6 +38,7 @@
 #define G_H       (DISP - G_Y0)
 #define ROW_H     DC(42)                   /* list rows: one row's height on the wheel */
 #define LIST_ROWS 4                        /* the list's scroll area: this many rows tall, centred */
+#define TARGET_GRAB_R DS(24)            /* touch: a press this close to the target dot grabs it */
 #define T_SLOP    DC(7)                    /* touch: movement beyond this is a drag, not a tap */
 /* The ring's touch input: an lv_arc of radius RING_TOUCH_R whose click area reaches the bezel, so
  * it receives every touch on the dial (lv_arc's own "not inside the ring" test only runs with
@@ -84,6 +85,7 @@ static struct {
     lv_obj_t * list_sc;    /* LVGL scroll container holding the rows (snaps a row to the centre) */
     bool list_sync;        /* the scroll is telling the model which row is centred: don't scroll back */
     bool list_finger;      /* the list's scroll was started by a finger (not the knob's animation) */
+    bool ring_held;        /* the finger pressed on the target dot and holds it */
 
     /* touch on the ring: an invisible lv_arc over the dial does the angle maths */
     lv_obj_t * ring_in;
@@ -354,6 +356,17 @@ static void ring_touch_cb(lv_event_t * e)
         U.ring_p0 = p;
         U.ring_moved = false;
         U.ring_band = dx * dx + dy * dy >= RING_BAND_IN * RING_BAND_IN;
+        /* on the target dot (home): grab it now, before any movement */
+        U.ring_held = false;
+        if(M->view == BREW_VIEW_HOME) {
+            lv_area_t a;
+            lv_obj_get_coords(U.target, &a);
+            const float tx = (float)(p.x - (a.x1 + a.x2) / 2), ty = (float)(p.y - (a.y1 + a.y2) / 2);
+            if(tx * tx + ty * ty <= TARGET_GRAB_R * TARGET_GRAB_R) {
+                U.ring_held = true;
+                brew_ui_touch_hold();
+            }
+        }
         return;
     }
     if(code == LV_EVENT_PRESSING && !U.ring_moved &&
@@ -371,13 +384,18 @@ static void ring_touch_cb(lv_event_t * e)
          * panel often loses a finger after ~0.1 s, and a cut-short drag mustn't open the menu).
          * In the middle a tap is the knob press. */
         if(U.ring_band) {
-            if(U.ring_moved && M->view == BREW_VIEW_HOME) brew_ui_touch_target_done();
+            if((U.ring_moved || U.ring_held) && M->view == BREW_VIEW_HOME) brew_ui_touch_target_done();
         }
         else if(!U.ring_moved) brew_ui_press();
         U.ring_moved = false;
+        U.ring_held = false;
         return;
     }
-    if(code == LV_EVENT_PRESS_LOST) U.ring_moved = false;
+    if(code == LV_EVENT_PRESS_LOST) {   /* the finger is gone either way: what it set stands */
+        if((U.ring_moved || U.ring_held) && U.ring_band && M->view == BREW_VIEW_HOME) brew_ui_touch_target_done();
+        U.ring_moved = false;
+        U.ring_held = false;
+    }
 }
 
 static void list_cb(lv_event_t * e)

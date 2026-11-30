@@ -983,6 +983,36 @@ TEST(ui_model_schedule_lists_editors_and_home_text)
 }
 
 
+TEST(ui_model_touch_hold_on_the_target_starts_adjusting)
+{
+    Calls c;
+    brew_model_t m;
+    brew_model_init(&m, nullptr);
+    m.cbs = cbs_for(c);
+
+    uint32_t ch = brew_model_touch_hold(&m);   // pressed on the target, not moving
+    CHECK(m.setting);
+    CHECK_NEAR(m.draft_f, m.sp_f[m.mode], 1e-6);   // nothing changed yet
+    CHECK(ch & BREW_CH_REFRESH);
+    CHECK(ch & BREW_CH_DISARM_COMMIT);              // held: no auto-commit under the finger
+    CHECK(!(ch & BREW_CH_ARM_COMMIT));
+    brew_model_touch_target(&m, 0.75f);             // then drags it: 67.5 F
+    CHECK_NEAR(m.draft_f, 67.5, 1e-6);
+    brew_model_commit(&m);                          // lifts
+    CHECK(!m.setting);
+    CHECK_EQ(c.setpoints, 1);
+    CHECK_NEAR(c.temp_f, 67.5, 1e-6);
+
+    brew_model_touch_hold(&m);                      // a hold and lift without moving changes nothing
+    CHECK_NEAR(m.draft_f, 67.5, 1e-6);
+    brew_model_commit(&m);
+    CHECK_NEAR(m.sp_f[m.mode], 67.5, 1e-6);
+
+    brew_model_press(&m);                           // not on the menu
+    CHECK_EQ(brew_model_touch_hold(&m), 0u);
+    CHECK(!m.setting);
+}
+
 TEST(ui_model_touch_sets_the_target_on_the_knob_grid)
 {
     Calls c;
@@ -993,7 +1023,8 @@ TEST(ui_model_touch_sets_the_target_on_the_knob_grid)
     uint32_t ch = brew_model_touch_target(&m, 0.5f);   // halfway along 30..80 F
     CHECK(m.setting);
     CHECK_NEAR(m.draft_f, 55.0, 1e-6);
-    CHECK(ch & BREW_CH_ARM_COMMIT);                     // like a turn: auto-commits if left alone
+    CHECK(ch & BREW_CH_DISARM_COMMIT);                  // no countdown while the finger is down
+    CHECK(!(ch & BREW_CH_ARM_COMMIT));
     CHECK_NEAR(m.sp_f[0], 66.0, 1e-6);
     CHECK_EQ(brew_model_touch_target(&m, 0.5f), 0u);    // same spot: nothing to redraw
     brew_model_touch_target(&m, 0.7234f);               // 66.17 F -> the knob's half-degree grid

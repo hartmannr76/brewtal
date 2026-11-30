@@ -1217,6 +1217,15 @@ uint32_t brew_model_press(brew_model_t * m)
 
 /* ---- touch: absolute "set it to" calls ---- */
 
+uint32_t brew_model_touch_hold(brew_model_t * m)
+{
+    if(m->view != BREW_VIEW_HOME) return 0;
+    if(m->setting) return BREW_CH_DISARM_COMMIT;   /* already adjusting (by the knob): the finger has it now */
+    m->setting = true;
+    m->draft_f = m->sp_f[m->mode];
+    return BREW_CH_DISARM_COMMIT | BREW_CH_REFRESH | BREW_CH_ANIMATE;
+}
+
 uint32_t brew_model_touch_target(brew_model_t * m, float frac)
 {
     if(m->view != BREW_VIEW_HOME) return 0;
@@ -1226,7 +1235,8 @@ uint32_t brew_model_touch_target(brew_model_t * m, float frac)
     if(m->setting && fabsf(f - m->draft_f) < 0.01f) return 0;
     if(!m->setting) m->setting = true;
     m->draft_f = f;
-    return BREW_CH_ARM_COMMIT | BREW_CH_REFRESH | BREW_CH_ANIMATE;
+    /* no countdown while the finger is down: a pause mid-drag mustn't commit under it */
+    return BREW_CH_DISARM_COMMIT | BREW_CH_REFRESH | BREW_CH_ANIMATE;
 }
 
 uint32_t brew_model_touch_edit(brew_model_t * m, float frac)

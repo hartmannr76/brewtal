@@ -270,6 +270,23 @@ int main()
         run_ms(600);
         check(bd_turns_to("Settings") == -9999 && std::abs(f(field("state", "sp")) - 69.0) < 0.05,
               "a short touch at the ring does nothing");
+        /* press and hold on the target dot (on the ring, where it's drawn) */
+        at(69.0, true);
+        run_ms(3000);        // held still, longer than the knob's auto-commit
+        at(69.0, false);
+        run_ms(600);
+        drain_log();
+        check(std::abs(f(field("state", "sp")) - 69.0) < 0.05 && bd_turns_to("Settings") == -9999,
+              "holding the target and lifting changes nothing and opens nothing");
+        at(69.0, true);
+        run_ms(2500);        // grab, wait, then drag it
+        for(double t = 69.5; t <= 71.0; t += 0.5) at(t, true);
+        run_ms(2500);        // a pause mid-drag, finger still down
+        at(71.0, false);
+        run_ms(1500);
+        drain_log();
+        check(std::abs(f(field("state", "sp")) - 71.0) < 0.05, "hold, pause, drag: the target follows (71 F)");
+
         tap(n / 2, n / 2);   // the middle still opens the menu
         check(bd_turns_to("Settings") != -9999, "a tap in the middle opens the menu");
 

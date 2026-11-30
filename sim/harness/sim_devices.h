@@ -494,7 +494,9 @@ private:
         }
         if(url_.find("api.brewfather.app/v2/batches/sim18") != std::string::npos) {
             const int64_t now_ms = clock_.valid() ? clock_.unixSeconds() * 1000 : 1795132800000LL;
-            const int64_t start = now_ms - 3LL * 86400000LL;
+            /* 3 days and an hour ago: exactly 72 h sat on the Day 3/4 edge, and the controller's
+               clock (synced from the display's) can be a second behind */
+            const int64_t start = now_ms - 3LL * 86400000LL - 3600000LL;
             resp_ = "{\"_id\":\"sim18\",\"name\":\"Batch\",\"batchNo\":18,\"status\":\"Fermenting\","
                     "\"fermentationStartDate\":" + std::to_string(start) + ",\"_timestamp_ms\":" + std::to_string(start) + ","
                     "\"recipe\":{\"name\":\"(Modified) Pale Ale\",\"fermentation\":{\"name\":\"Ale\",\"steps\":["

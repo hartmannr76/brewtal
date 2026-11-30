@@ -253,6 +253,10 @@ uint32_t brew_model_wifi_done(brew_model_t * m);
  *  knob's half-degree grid. Starts adjusting and (re)arms the auto-commit, like a turn; lifting
  *  the finger commits (brew_model_commit). */
 uint32_t brew_model_touch_target(brew_model_t * m, float frac);
+/** Home: a finger pressed on the target and is holding it: adjusting starts at the current target
+    (nothing changes yet). While the finger is down nothing auto-commits; lifting it commits
+    (brew_model_commit), as after a drag. */
+uint32_t brew_model_touch_hold(brew_model_t * m);
 /** Editor: set the value to `frac` of its range, in its steps. Press (a tap) still saves. */
 uint32_t brew_model_touch_edit(brew_model_t * m, float frac);
 /** Lists: select row i (clamped). Scrolling the list by touch. */

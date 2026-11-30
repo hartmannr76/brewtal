@@ -84,6 +84,9 @@ void brew_ui_press(void);
 /* Touch (layouts call these; see brew_model.h): */
 /** Drag on the dial's ring: the target at `frac` along its range (0..1). */
 void brew_ui_touch_target(float frac);
+/** A finger pressed on the target and holds it: the dial shows the target being adjusted. Lifting
+    it calls brew_ui_touch_target_done(). */
+void brew_ui_touch_hold(void);
 /** The finger left the ring: commit the dragged target. */
 void brew_ui_touch_target_done(void);
 /** Drag on the editor's ring: the value at `frac` of its range. */
