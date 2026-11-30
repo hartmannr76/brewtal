@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <vector>
 
 extern "C" {
 int bd_size();
@@ -323,6 +324,37 @@ int main()
         }
         check(bd_turns_to("Settings") == -9999, "back on the dial");
         drain_log();
+    }
+
+    std::printf("menu: every row is back after a shorter list\n");
+    {
+        /* Profile has 3 rows; going in and back out must show the menu as before (the rows a
+           short list hides came back blank once: only Ferment, Cold crash and Pause showed) */
+        const int n = bd_size();
+        auto shot = [&] { return std::vector<uint8_t>(bd_rgba(), bd_rgba() + static_cast<size_t>(n) * n * 4); };
+        bd_click();   // home -> menu
+        run_ms(600);
+        bd_turn(bd_turns_to("Profile"));
+        run_ms(1500);
+        const std::vector<uint8_t> before = shot();
+        bd_click();   // into Profile
+        run_ms(800);
+        bd_turn(bd_turns_to("Previous"));
+        run_ms(800);
+        bd_click();   // back: onto the Profile row
+        run_ms(1500);
+        check(bd_turns_to("Profile") == 0, "Previous lands back on Profile");
+        const std::vector<uint8_t> after = shot();
+        size_t diff = 0;
+        for(size_t i = 0; i + 3 < before.size(); i += 4)
+            if(std::memcmp(&before[i], &after[i], 3) != 0) diff++;
+        std::printf("      (%zu px differ)\n", diff);
+        check(diff < 400, "the menu looks as it did (no rows missing)");   // the graph behind it may move a little
+        bd_turn(bd_turns_to("Previous"));
+        run_ms(400);
+        bd_click();
+        run_ms(600);
+        check(bd_turns_to("Settings") == -9999, "back on the dial");
     }
 
     std::printf("factory reset from the dial\n");

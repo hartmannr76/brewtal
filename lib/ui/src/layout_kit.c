@@ -756,6 +756,7 @@ void kit_rows_update(kit_rows_t * r, const brew_model_t * m)
             kit_set_hidden(r->item[i], true);
             continue;
         }
+        kit_set_hidden(r->item[i], false);   /* a shorter list before may have hidden it */
         brew_list_item_t it;
         brew_model_list_item(m, i, &it);
         const bool sel = i == m->list_idx;
