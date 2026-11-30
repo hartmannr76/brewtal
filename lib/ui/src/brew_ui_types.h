@@ -172,6 +172,8 @@ typedef struct {
     void (*on_bf_pick)(int i, void * user);
     /** User picked Run this profile: import the previewed batch into the schedule. */
     void (*on_bf_run)(void * user);
+    /** User confirmed Settings › Factory reset: erase every setting (both boards) and restart. */
+    void (*on_factory_reset)(void * user);
     void * user;
 } brew_ui_cbs_t;
 

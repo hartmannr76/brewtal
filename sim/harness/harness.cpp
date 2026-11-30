@@ -57,6 +57,9 @@ public:
                 if(!clock_logged_) h_.log("UI -> controller: internet time");
                 clock_logged_ = true;
                 break;
+            case Command::Kind::FactoryReset:
+                h_.log("UI -> controller: factory reset %ld", static_cast<long>(c.value));
+                break;
             case Command::Kind::SetBatch:
                 h_.log("UI -> controller: batch \"%s\", started %ld h ago", c.name,
                        static_cast<long>((h_.clock_.unixSeconds() - static_cast<uint32_t>(c.value)) / 3600));
@@ -172,6 +175,7 @@ void Harness::start(uint32_t ui_now)
     brewfather_->begin(wifi_setup_->status().ap_ssid, ui_now);
     portal_->attachBrewfather(brewfather_.get());
     bridge_->attachBrewfather(brewfather_.get());
+    bridge_->attachReset(&settings_, [](void * h) { static_cast<Harness *>(h)->restartDisplay(); }, this);
     watchWifi();
 
     started_ = true;
@@ -433,6 +437,23 @@ void Harness::rebootController()
 }
 
 void Harness::forgetTuning() { Controller::forgetTuning(settings_); }
+
+/* The display restarting after Settings › Factory reset: its WiFi, setup page and Brewfather
+ * start over from the (wiped) settings, as on a real board. The UI and the controller keep
+ * running; the controller is told by the UiBridge. */
+void Harness::restartDisplay()
+{
+    wifi_setup_ = std::make_unique<net::WifiSetup>(wifi_, &settings_, net::WifiSetup::Config{});
+    portal_ = std::make_unique<net::SetupPortal>(*wifi_setup_);
+    wifi_setup_->begin(ui_ms_);
+    bridge_->attachWifi(wifi_setup_.get());
+    brewfather_ = std::make_unique<net::Brewfather>(http_client_, &settings_);
+    brewfather_->begin(wifi_setup_->status().ap_ssid, ui_ms_);
+    portal_->attachBrewfather(brewfather_.get());
+    bridge_->attachBrewfather(brewfather_.get());
+    watchWifi();
+    log("Display restarted after a factory reset");
+}
 
 void Harness::factoryReset()
 {

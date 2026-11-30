@@ -46,6 +46,9 @@ struct DisplayConfig {
     net::SetupPortal * portal = nullptr;
     hal::HttpServer *  http = nullptr;
     hal::WallClock *   clock = nullptr;   // internet time, passed on to the controller
+    /** The display's own settings (WiFi, Brewfather): a factory reset wipes them and restarts
+     *  the board (and resets the controller, through the port). */
+    hal::SettingsStore * settings = nullptr;
     /** Brewfather logging (needs wifi): named after the display's setup network
      *  ("BrewDial-CB50" -> device "BrewDialCB50"), ticked by the UI task, its page added to
      *  `portal`. Its HTTP client must have been begun. */

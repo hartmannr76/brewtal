@@ -325,6 +325,37 @@ int main()
         drain_log();
     }
 
+    std::printf("factory reset from the dial\n");
+    {
+        auto pick = [&](const char * label) {
+            const int d = bd_turns_to(label);
+            check(d != -9999, (std::string("there's a \"") + label + "\" row").c_str());
+            if(d != -9999 && d != 0) bd_turn(d);
+            run_ms(300);
+            bd_click();
+            run_ms(500);
+        };
+        const double sp_before = f(field("state", "sp"));
+        check(std::abs(sp_before - 66.0) > 0.4, "the target isn't the default before the reset");
+        bd_click();   // home -> menu
+        run_ms(500);
+        pick("Settings");
+        pick("Factory reset");
+        check(bd_turns_to("Cancel") == 0, "the reset opens on Cancel");
+        pick("Cancel");
+        check(bd_turns_to("Factory reset") == 0 && std::abs(f(field("state", "sp")) - sp_before) < 0.05,
+              "Cancel goes back and erases nothing");
+        pick("Factory reset");
+        pick("Erase everything");
+        run_ms(2000);
+        drain_log();
+        check(std::abs(f(field("state", "sp")) - 66.0) < 0.05, "after Erase everything the target is the default (66 F)");
+        check(sfield("wifi", "phase") == "hotspot", "...and WiFi setup opens, as on a new board");
+        run_ms(1000);
+        bd_wifi_skip();
+        run_ms(500);
+    }
+
     std::printf("square-panel keys: tap up, hold up, select\n");
     const double before = f(field("state", "sp"));
     bd_key(0, 1); run_ms(100); bd_key(0, 0); run_ms(200);   // tap: +1 detent

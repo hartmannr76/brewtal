@@ -19,6 +19,7 @@ public:
     bool getStr(const char * key, char * out, size_t max) override;
     bool setStr(const char * key, const char * v) override;
     bool commit() override;
+    bool clear() override;   // this namespace only
 
 private:
     const char * ns_;

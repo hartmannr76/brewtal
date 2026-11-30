@@ -165,6 +165,7 @@ void setup()
 
     app::DisplayConfig d;
     d.panel = &panel;
+    d.settings = &wifiSettings;   // a factory reset wipes them
     d.backlight = &brightness;
     d.backlight_level = BRIGHTNESS_LEVEL;
     d.touch = &touch;

@@ -42,6 +42,8 @@ struct MemStore final : hal::SettingsStore {
     }
     bool setStr(const char * k, const char * v) override { s[k] = v; return true; }
     bool commit() override { commits++; return true; }
+    bool clear() override { i.clear(); s.clear(); clears++; return true; }
+    int clears = 0;
 };
 
 /* Captures what the controller publishes. */
@@ -789,4 +791,50 @@ TEST(local_bus_mailbox_latest_wins)
     CHECK(bus.pollCommand(c));
     CHECK(c.kind == Command::Kind::SetUnits && c.celsius);
     CHECK(!bus.pollCommand(c));
+}
+
+TEST(controller_factory_reset_erases_settings_once_per_id)
+{
+    MemStore store;
+    CapturePort port;
+    FakeSensor sensor;
+    sensor.set(19.0f);
+    DeadbandLaw law(0.2f);
+    FakeOut h, c;
+    OutputGuard guard(&h, &c, {});
+    const Controller::Config cfg{};
+    Controller ctl(port, sensor, law, guard, &store, cfg);
+    uint32_t now = 1000;
+    ctl.tick(now);
+    /* the user changed things */
+    port.in.push(Command::setSetpoint(Mode::Ferment, 21.0f));
+    port.in.push(Command::setUnits(true));
+    port.in.push(Command::setTuning(Tuning::HeatDiff, 150));
+    port.in.push(Command::setStepCount(2));
+    ctl.tick(now += 200);
+    CHECK_NEAR(ctl.state().setpoint_c[0], 21.0, 0.01);
+    CHECK(ctl.state().celsius);
+    store.s["wifi_ssid"] = "a display key on the same board";
+
+    port.in.push(Command::factoryReset(42));
+    ctl.tick(now += 200);
+    CHECK_EQ(store.clears, 1);
+    CHECK_EQ(ctl.state().reset_id, static_cast<uint16_t>(42));
+    CHECK_NEAR(ctl.state().setpoint_c[0], cfg.setpoint_c[0], 0.01);   // the board's defaults
+    CHECK(!ctl.state().celsius);
+    CHECK_EQ(ctl.state().day, static_cast<uint16_t>(1));
+    CHECK(store.s.find("wifi_ssid") == store.s.end());
+    CHECK(store.i.count("reset_id") == 1 && store.i["reset_id"] == 42);
+
+    /* the same id again (re-sent, or asked again after the display restarted): nothing */
+    port.in.push(Command::setSetpoint(Mode::Ferment, 20.0f));
+    port.in.push(Command::factoryReset(42));
+    ctl.tick(now += 200);
+    CHECK_EQ(store.clears, 1);
+    CHECK_NEAR(ctl.state().setpoint_c[0], 20.0, 0.01);
+
+    /* a restart keeps the id, so the display sees the reset was done */
+    Controller again(port, sensor, law, guard, &store, cfg);
+    again.tick(now += 200);
+    CHECK_EQ(again.state().reset_id, static_cast<uint16_t>(42));
 }

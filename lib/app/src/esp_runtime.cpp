@@ -63,6 +63,9 @@ public:
             case Command::Kind::SetBatch:
                 RT_LOG("I", "batch \"%s\", fermentation started at %lu", c.name, static_cast<unsigned long>(static_cast<uint32_t>(c.value)));
                 break;
+            case Command::Kind::FactoryReset:
+                RT_LOG("I", "factory reset %ld: telling the controller", static_cast<long>(c.value));
+                break;
             case Command::Kind::RequestSync:
                 break;
         }
@@ -196,6 +199,7 @@ void startDisplay(const DisplayConfig & cfg, UiPort & port)
     d.port = new LoggingUiPort(port);
     d.bridge = new UiBridge(*d.port);
     d.bridge->create(lv_screen_active());
+    d.bridge->attachReset(cfg.settings, [](void *) { esp_restart(); }, nullptr);
     if(cfg.ui_started) cfg.ui_started(*d.bridge, disp, cfg.wifi);
     log_ram("screens");
     if(cfg.wifi) {

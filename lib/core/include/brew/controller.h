@@ -69,6 +69,8 @@ public:
 
 private:
     void handle(const Command & c, uint32_t now_ms);
+    void defaults();
+    void factoryReset(uint16_t id, uint32_t now_ms);
     void evaluate(uint32_t now_ms);
     void persist();
     void pumpSync();

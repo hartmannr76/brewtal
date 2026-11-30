@@ -19,18 +19,19 @@
  *   #8 batch            u8 len + len bytes (UTF-8, len <= 15)
  *   #9 wanted           u8    0 idle, 1 cooling, 2 heating (missing: same as action)
  *   #10 wait_s          u16   seconds until wanted may start (missing: 0)
+ *   #11 reset_id        u16   the last factory reset done (missing: 0)
  *
  * Command (msg_type 2)
  *   #1 kind             u8    1 set_setpoint, 2 set_mode, 3 set_units, 4 request_sync,
  *                             5 start_day_count, 6 set_tuning, 7 set_profile, 8 set_step,
- *                             9 set_step_count, 10 set_clock, 11 set_batch
+ *                             9 set_step_count, 10 set_clock, 11 set_batch, 12 factory_reset
  *   #2 mode             u8
  *   #3 setpoint_cc      i16
  *   #4 flags            u8    bit0 paused, bit1 celsius
  *   #5 tuning           u8    set_tuning: 0 heat_diff, 1 cool_diff, 2 heat_delay, 3 cool_delay, 4 crash_default
  *   #6 value            i32   set_tuning: centi-degC, or seconds for delays; set_profile: the
  *                             profile; set_step_count: how many steps; set_clock, set_batch:
- *                             Unix seconds (read as u32)
+ *                             Unix seconds (read as u32); factory_reset: the reset id
  *   #7 step             u8    set_step: which step (its temperature is #3 setpoint_cc)
  *   #8 ramp_h           u16   set_step
  *   #9 hold_h           u16   set_step

@@ -25,6 +25,7 @@ message State {
   uint32 wanted = 9;    // what the control law asks for (0/1/2 as action); differs from action
                         // while the output guard holds it off (compressor delay, changeover)
   uint32 wait_s = 10;   // seconds until wanted may start, 0 = not waiting
+  uint32 reset_id = 11; // the last factory reset done (its id), 0 = none
 }
 
 // msg_type 4, controller -> display: what Settings › Heat / Cool show. On change, on a sync
@@ -48,13 +49,13 @@ message Settings {
 message Command {
   uint32 kind = 1;      // 1 set_setpoint, 2 set_mode, 3 set_units, 4 request_sync,
                         // 5 start_day_count, 6 set_tuning, 7 set_profile, 8 set_step,
-                        // 9 set_step_count, 10 set_clock, 11 set_batch
+                        // 9 set_step_count, 10 set_clock, 11 set_batch, 12 factory_reset
   uint32 mode = 2;
   sint32 setpoint_cc = 3;
   uint32 flags = 4;     // bit0 paused, bit1 celsius
   uint32 tuning = 5;    // set_tuning: 0 heat_diff, 1 cool_diff, 2 heat_delay, 3 cool_delay, 4 crash_default
   sint32 value = 6;     // set_tuning: centi-degC or seconds; set_profile; set_step_count;
-                        // set_clock, set_batch: Unix seconds (as uint32)
+                        // set_clock, set_batch: Unix seconds (as uint32); factory_reset: its id
   uint32 step = 7;      // set_step: which step (temperature in setpoint_cc)
   uint32 ramp_h = 8;    // set_step
   uint32 hold_h = 9;    // set_step

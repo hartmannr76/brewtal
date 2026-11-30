@@ -128,6 +128,7 @@ int RemoteControllerProxy::slotOf(const Command & c)
         case Command::Kind::SetProfile:  return kProfile;
         case Command::Kind::SetStepCount: return kStepCount;
         case Command::Kind::SetBatch:    return kBatch;
+        case Command::Kind::FactoryReset: return kReset;
         case Command::Kind::SetStep:     return c.step < Settings::kMaxSteps ? kStep0 + c.step : -1;
         default:                         return -1;   // RequestSync: answered by State itself
     }
@@ -143,6 +144,7 @@ bool RemoteControllerProxy::confirmed(const Command & c, const State & s)
         case Command::Kind::SetMode:  return s.mode == c.mode && s.paused == c.paused;
         case Command::Kind::SetUnits: return s.celsius == c.celsius;
         case Command::Kind::SetBatch: return std::strncmp(s.batch, c.name, State::kBatchLen) == 0;
+        case Command::Kind::FactoryReset: return s.reset_id == static_cast<uint16_t>(c.value);
         default:                      return true;
     }
 }

@@ -39,6 +39,7 @@ static void cb_step_count(int n, void * u) { UiBridge::onStepCountThunk(n, u); }
 static void cb_bf_check(void * u) { UiBridge::onBfCheckThunk(u); }
 static void cb_bf_pick(int i, void * u) { UiBridge::onBfPickThunk(i, u); }
 static void cb_bf_run(void * u) { UiBridge::onBfRunThunk(u); }
+static void cb_factory_reset(void * u) { UiBridge::onFactoryResetThunk(u); }
 }
 
 void UiBridge::create(lv_obj_t * screen, const brew_layout * layout)
@@ -58,6 +59,7 @@ void UiBridge::create(lv_obj_t * screen, const brew_layout * layout)
     cbs.on_bf_check = cb_bf_check;
     cbs.on_bf_pick = cb_bf_pick;
     cbs.on_bf_run = cb_bf_run;
+    cbs.on_factory_reset = cb_factory_reset;
     cbs.user = this;
     brew_ui_create_with_layout(screen, &cbs, layout);
     port_.send(Command::requestSync());
@@ -108,6 +110,56 @@ void UiBridge::onWifiCancelThunk(void * user)
 {
     auto * self = static_cast<UiBridge *>(user);
     if(self->wifi_) self->wifi_->cancelSetup(self->now_);
+}
+
+namespace {
+constexpr const char * kKeyResetPending = "reset_pending";   // in the display's own settings
+}
+
+void UiBridge::attachReset(hal::SettingsStore * store, void (*restart)(void * user), void * user)
+{
+    reset_store_ = store;
+    restart_ = restart;
+    restart_user_ = user;
+    int32_t v = 0;
+    if(store && store->getI32(kKeyResetPending, v) && v > 0 && v <= 0xFFFF) {
+        reset_pending_ = static_cast<uint16_t>(v);   // restarted mid-reset: finish it
+        sendReset();
+    }
+}
+
+void UiBridge::sendReset()
+{
+    reset_sent_ = now_;
+    port_.send(Command::factoryReset(reset_pending_));
+}
+
+void UiBridge::checkReset(const State & s)
+{
+    reset_seen_ = s.reset_id;
+    if(!reset_pending_ || s.reset_id != reset_pending_) return;
+    reset_pending_ = 0;   // done on the controller
+    if(reset_store_) {
+        reset_store_->setI32(kKeyResetPending, 0);
+        reset_store_->commit();
+    }
+}
+
+void UiBridge::onFactoryResetThunk(void * user)
+{
+    auto * self = static_cast<UiBridge *>(user);
+    /* an id the controller hasn't seen: different from its last one */
+    uint16_t id = static_cast<uint16_t>((self->now_ * 2654435761u) >> 16);
+    if(id == 0 || id == self->reset_seen_) id = static_cast<uint16_t>(self->reset_seen_ + 1u);
+    if(id == 0) id = 1;
+    self->reset_pending_ = id;
+    if(self->reset_store_) {
+        self->reset_store_->clear();
+        self->reset_store_->setI32(kKeyResetPending, id);
+        self->reset_store_->commit();
+    }
+    self->sendReset();
+    if(self->restart_) self->restart_(self->restart_user_);
 }
 
 void UiBridge::onWifiForgetThunk(void * user)
@@ -185,7 +237,11 @@ void UiBridge::poll(uint32_t now_ms)
     HistoryChunk h;
     while(port_.pollHistory(h)) applyHistory(h);
     State s;
-    if(port_.pollState(s)) apply(s);
+    if(port_.pollState(s)) {
+        checkReset(s);
+        apply(s);
+    }
+    if(reset_pending_ && now_ - reset_sent_ >= kResetEveryMs) sendReset();
     Settings st;
     if(port_.pollSettings(st)) apply(st);
     pushWifi();

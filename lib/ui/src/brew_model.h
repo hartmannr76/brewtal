@@ -60,6 +60,7 @@ typedef enum {
     BREW_LIST_BF_PREVIEW,  /* a Brewfather batch's steps, Replace steps and run */
     BREW_LIST_BF_NOTICE,   /* "Only the first 8 steps are imported", OK */
     BREW_LIST_CONSTANT,    /* Profile › Constant: Restart day count (while it runs), Run constant */
+    BREW_LIST_RESET,       /* Settings › Factory reset: Cancel, Erase everything */
     BREW_LIST_N
 } brew_list_t;
 

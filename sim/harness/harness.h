@@ -95,6 +95,7 @@ public:
     void setSpeed(float x);
     void rebootController();          // settings survive (like NVS), RAM history doesn't
     void factoryReset();              // wipe settings, then reboot
+    void restartDisplay();            // Settings › Factory reset on the dial (UiBridge's restart)
     void forgetTuning();              // drop the dial's Heat / Cool settings (the setup applies again)
     ControllerSetup & setup() { return setup_; }
 

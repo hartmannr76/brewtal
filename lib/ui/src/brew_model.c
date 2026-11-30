@@ -222,7 +222,7 @@ float brew_model_hist_val(const brew_model_t * m, int i) { return i < m->hist_n 
 enum {
     ACT_NONE, ACT_FERMENT, ACT_CRASH, ACT_PAUSE, ACT_OPEN, ACT_BACK, ACT_UNITS, ACT_WIFI_SETUP, ACT_WIFI_FORGET,
     ACT_EDIT, ACT_CONSTANT, ACT_RESET_DAY, ACT_STEP, ACT_ADD_STEP, ACT_USE_SCHEDULE,
-    ACT_REMOVE_STEP, ACT_BF_CHECK, ACT_BF_PICK, ACT_BF_RUN, ACT_BF_RUN_OK, ACT_BF_QR,
+    ACT_REMOVE_STEP, ACT_BF_CHECK, ACT_BF_PICK, ACT_BF_RUN, ACT_BF_RUN_OK, ACT_BF_QR, ACT_FACTORY_RESET,
 };
 
 static void fmt_temp_unit(const brew_model_t * m, char * buf, size_t n, float f)
@@ -298,7 +298,12 @@ static int build(const brew_model_t * m, brew_list_t l, brew_list_item_t * it)
             add(it, &n, "Cool", BREW_IC_SNOWFLAKE, ACT_OPEN, BREW_LIST_COOL);
             x = add(it, &n, "Brewfather", BREW_IC_BEER, ACT_OPEN, BREW_LIST_BF_ACCOUNT);
             snprintf(x->value, sizeof(x->value), "%s", bf_account_short(m->bf_account));
+            add(it, &n, "Factory reset", BREW_IC_NONE, ACT_OPEN, BREW_LIST_RESET);
             break;
+        case BREW_LIST_RESET:   /* Cancel first (where the list opens): erasing takes a deliberate turn */
+            add(it, &n, "Cancel", BREW_IC_BACK, ACT_BACK, 0);
+            add(it, &n, "Erase everything", BREW_IC_NONE, ACT_FACTORY_RESET, 0);
+            return n;   /* no Previous: Cancel is it */
         case BREW_LIST_BREWFATHER:
             if(m->bf_account == BREW_BF_NOT_SET_UP) break;
             for(int i = 0; i < m->bf_nbatches; i++) {
@@ -434,6 +439,7 @@ static void parent(const brew_model_t * m, brew_list_t l, brew_list_t * pl, int 
         case BREW_LIST_HEAT:       *pl = BREW_LIST_SETTINGS; *pi = 2; break;
         case BREW_LIST_COOL:       *pl = BREW_LIST_SETTINGS; *pi = 3; break;
         case BREW_LIST_BF_ACCOUNT: *pl = BREW_LIST_SETTINGS; *pi = 4; break;
+        case BREW_LIST_RESET:      *pl = BREW_LIST_SETTINGS; *pi = 5; break;
         case BREW_LIST_BREWFATHER:   /* back onto Schedule's From Brewfather row (after the steps and Add step) */
             *pl = BREW_LIST_SCHEDULE;
             *pi = m->sched.nsteps + (m->sched.nsteps < BREW_STEPS_MAX ? 1 : 0);
@@ -464,7 +470,7 @@ void brew_model_list_item(const brew_model_t * m, int i, brew_list_item_t * out)
 const char * brew_model_list_title(const brew_model_t * m)
 {
     static const char * const t[BREW_LIST_N] = { "", "SETTINGS", "WIFI", "HEAT", "COOL", "PROFILE", "BREWFATHER", "SCHEDULE", "",
-                                                 "BREWFATHER", "IMPORT", "", "CONSTANT" };
+                                                 "BREWFATHER", "IMPORT", "", "CONSTANT", "FACTORY RESET" };
     static char step[16];   /* the UI runs in one task */
     if(m->list == BREW_LIST_STEP) {
         snprintf(step, sizeof(step), "STEP %d", m->step_sel + 1);
@@ -516,6 +522,7 @@ void brew_model_list_note(const brew_model_t * m, char * buf, size_t n)
             else snprintf(buf, n, "Day %d today \xC2\xB7 past the last step", m->bf_today_day);
             break;
         case BREW_LIST_BF_NOTICE: snprintf(buf, n, "Only the first %d steps are imported", BREW_STEPS_MAX); break;
+        case BREW_LIST_RESET:     snprintf(buf, n, "Erases every setting, WiFi included"); break;
         case BREW_LIST_BF_ACCOUNT:
             if(!bf_page_ready(m)) snprintf(buf, n, "Needs WiFi");
             break;
@@ -695,6 +702,7 @@ const char * brew_model_press_hint(const brew_model_t * m)
                 case ACT_UNITS:       return "Switch";
                 case ACT_WIFI_SETUP:  return "Set up";
                 case ACT_WIFI_FORGET: return "Forget";
+                case ACT_FACTORY_RESET: return "Erase";
                 case ACT_BF_CHECK:    return "Check";
                 case ACT_BF_PICK:     return "Open";
                 case ACT_BF_RUN:      return "Run";
@@ -1117,6 +1125,9 @@ static uint32_t press_item(brew_model_t * m, const brew_list_item_t * it)
             return set_view(m, BREW_VIEW_HOME);
         case ACT_WIFI_FORGET:
             if(m->cbs.on_wifi_forget) m->cbs.on_wifi_forget(m->cbs.user);
+            return set_view(m, BREW_VIEW_HOME);
+        case ACT_FACTORY_RESET:   /* the display restarts; until then, the dial */
+            if(m->cbs.on_factory_reset) m->cbs.on_factory_reset(m->cbs.user);
             return set_view(m, BREW_VIEW_HOME);
         case ACT_BF_CHECK:
             if(m->cbs.on_bf_check) m->cbs.on_bf_check(m->cbs.user);

@@ -39,6 +39,7 @@ size_t encode(const State & s, uint16_t seq, uint8_t * buf, size_t max)
     w.bytes(reinterpret_cast<const uint8_t *>(s.batch), len);
     w.u8(static_cast<uint8_t>(s.wanted));                           // #9
     w.u16(s.wait_s);                                                // #10
+    w.u16(s.reset_id);                                              // #11
     return w.size();
 }
 
@@ -134,6 +135,7 @@ DecodeResult decodeState(Reader & r, State & s)
         s.wanted = static_cast<Action>(wanted);
     }
     s.wait_s = r.u16();   // 0 if missing
+    s.reset_id = r.u16();   // 0 if missing
     return DecodeResult::Ok;
 }
 
@@ -143,7 +145,7 @@ DecodeResult decodeCommand(Reader & r, Command & c)
     c = Command{};
     const uint8_t kind = r.u8();
     if(kind < static_cast<uint8_t>(Command::Kind::SetSetpoint) ||
-       kind > static_cast<uint8_t>(Command::Kind::SetBatch))
+       kind > static_cast<uint8_t>(Command::Kind::FactoryReset))
         return DecodeResult::BadPayload;
     c.kind = static_cast<Command::Kind>(kind);
     const uint8_t mode = r.u8();
@@ -164,7 +166,8 @@ DecodeResult decodeCommand(Reader & r, Command & c)
         }
     }
     else if(c.kind == Command::Kind::SetTuning || c.kind == Command::Kind::SetProfile ||
-            c.kind == Command::Kind::SetStepCount || c.kind == Command::Kind::SetClock || c.kind == Command::Kind::SetBatch) {
+            c.kind == Command::Kind::SetStepCount || c.kind == Command::Kind::SetClock || c.kind == Command::Kind::SetBatch ||
+            c.kind == Command::Kind::FactoryReset) {
         return DecodeResult::BadPayload;
     }
     if(r.has(5)) {   // #7..#9 (appended)

@@ -11,7 +11,7 @@ namespace {
 struct Calls {
     int setpoints = 0, modes = 0, units = 0, day_resets = 0, wifi_setups = 0, wifi_cancels = 0, wifi_forgets = 0, tunings = 0;
     int profiles = 0, steps = 0, counts = 0, last_count = 0, last_step = -1;
-    int bf_checks = 0, bf_picks = 0, bf_runs = 0, bf_pick = -1;
+    int bf_checks = 0, bf_picks = 0, bf_runs = 0, bf_pick = -1, factory_resets = 0;
     brew_profile_t profile = BREW_PROFILE_CONSTANT;
     brew_step_t step = {};
     brew_tuning_t tuning = BREW_TUNE_N;
@@ -43,6 +43,7 @@ brew_ui_cbs_t cbs_for(Calls & c)
         k.celsius = c;
     };
     cbs.on_reset_day = [](void * u) { static_cast<Calls *>(u)->day_resets++; };
+    cbs.on_factory_reset = [](void * u) { static_cast<Calls *>(u)->factory_resets++; };
     cbs.on_bf_check = [](void * u) { static_cast<Calls *>(u)->bf_checks++; };
     cbs.on_bf_pick = [](int i, void * u) {
         static_cast<Calls *>(u)->bf_picks++;
@@ -982,6 +983,42 @@ TEST(ui_model_schedule_lists_editors_and_home_text)
     CHECK(m.view == BREW_VIEW_HOME);
 }
 
+
+TEST(ui_model_factory_reset_asks_first)
+{
+    Calls c;
+    brew_model_t m;
+    brew_model_init(&m, nullptr);
+    m.cbs = cbs_for(c);
+    brew_model_press(&m);                                 // menu
+    brew_model_list_select(&m, 4);                        // Settings
+    brew_model_press(&m);
+    CHECK(m.list == BREW_LIST_SETTINGS);
+    const int n = brew_model_list_count(&m);
+    brew_list_item_t it;
+    brew_model_list_item(&m, n - 2, &it);                 // just above Previous
+    CHECK_EQ(std::string(it.label), std::string("Factory reset"));
+    brew_model_list_select(&m, n - 2);
+    brew_model_press(&m);
+    CHECK(m.list == BREW_LIST_RESET);
+    CHECK_EQ(m.list_idx, 0);                              // opens on Cancel
+    CHECK_EQ(brew_model_list_count(&m), 2);
+    brew_model_list_item(&m, 0, &it);
+    CHECK_EQ(std::string(it.label), std::string("Cancel"));
+    brew_model_list_item(&m, 1, &it);
+    CHECK_EQ(std::string(it.label), std::string("Erase everything"));
+
+    brew_model_press(&m);                                 // Cancel: back on Factory reset, nothing erased
+    CHECK(m.list == BREW_LIST_SETTINGS);
+    CHECK_EQ(m.list_idx, n - 2);
+    CHECK_EQ(c.factory_resets, 0);
+
+    brew_model_press(&m);
+    brew_model_list_select(&m, 1);
+    brew_model_press(&m);                                 // Erase everything
+    CHECK_EQ(c.factory_resets, 1);
+    CHECK(m.view == BREW_VIEW_HOME);
+}
 
 TEST(ui_model_touch_hold_on_the_target_starts_adjusting)
 {

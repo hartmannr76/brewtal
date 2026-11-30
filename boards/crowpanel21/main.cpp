@@ -215,6 +215,7 @@ void setup()
 
     app::DisplayConfig d;
     d.panel = &panel;
+    d.settings = &wifiSettings;   // a factory reset wipes them
     d.backlight = &backlight;
     d.backlight_level = BACKLIGHT_LEVEL;
     d.touch = &touch;

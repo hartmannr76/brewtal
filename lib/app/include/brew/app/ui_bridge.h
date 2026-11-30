@@ -50,6 +50,16 @@ public:
     void attachBrewfather(net::Brewfather * bf) { bf_ = bf; bf_pushed_ = false; }
     static constexpr uint32_t kClockEveryMs = 60000;
 
+    /** Factory reset (Settings › Factory reset): wipes `store` (the display's own settings: WiFi,
+     *  Brewfather), notes the reset as pending in it and calls `restart`. The controller is sent
+     *  FactoryReset with the reset's id until its State shows that id, every kResetEveryMs and
+     *  again after the restart (the pending note survives it), so a reset can't get lost on the
+     *  cable. Call before the first poll(). */
+    void attachReset(hal::SettingsStore * store, void (*restart)(void * user), void * user);
+    static constexpr uint32_t kResetEveryMs = 5000;
+    /** The reset waiting for the controller to confirm it, 0 = none. */
+    uint16_t pendingReset() const { return reset_pending_; }
+
     /* brew_ui callback targets (called through extern "C" trampolines; `user` = this) */
     static void onSetpointThunk(int mode, float temp_f, void * user);
     static void onModeThunk(int mode, bool paused, void * user);
@@ -65,6 +75,7 @@ public:
     static void onBfCheckThunk(void * user);
     static void onBfPickThunk(int i, void * user);
     static void onBfRunThunk(void * user);
+    static void onFactoryResetThunk(void * user);
 
 private:
     struct Shown {
@@ -98,6 +109,14 @@ private:
     UiPort & port_;
     Shown shown_;
     uint32_t now_ = 0;
+    void sendReset();
+    void checkReset(const State & s);
+    hal::SettingsStore * reset_store_ = nullptr;
+    void (*restart_)(void * user) = nullptr;
+    void * restart_user_ = nullptr;
+    uint16_t reset_pending_ = 0;   // the reset the controller hasn't confirmed yet
+    uint16_t reset_seen_ = 0;      // the controller's last reset (State.reset_id)
+    uint32_t reset_sent_ = 0;
     net::WifiSetup * wifi_ = nullptr;
     net::SetupStatus wifi_shown_;
     bool wifi_pushed_ = false;

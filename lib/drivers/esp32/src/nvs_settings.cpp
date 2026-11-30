@@ -49,6 +49,11 @@ bool NvsSettingsStore::setStr(const char * key, const char * v)
     return open_ && nvs_set_str(h_, key, v) == ESP_OK;
 }
 
+bool NvsSettingsStore::clear()
+{
+    return open_ && nvs_erase_all(h_) == ESP_OK && nvs_commit(h_) == ESP_OK;
+}
+
 bool NvsSettingsStore::commit()
 {
     return open_ && nvs_commit(h_) == ESP_OK;

@@ -37,6 +37,7 @@ struct State {
     Action   wanted = Action::Idle;        // what the control law asks for; differs from `action`
                                            // while OutputGuard holds it off (restart delay, ...)
     uint16_t wait_s = 0;                   // how long until `wanted` may start (0 = not waiting)
+    uint16_t reset_id = 0;                 // the last FactoryReset done (0 = none since the board was new)
 };
 
 /**
@@ -95,6 +96,8 @@ struct Command {
         SetBatch = 11,     // value: when fermentation started, Unix seconds (as uint32); name: the
                            // batch. Runs the schedule (already sent with SetStep / SetStepCount) as
                            // if started then, and Day 1 is that day: an imported Brewfather batch.
+        FactoryReset = 12, // value: a reset id (1..65535). Erase every setting, back to defaults;
+                           // State.reset_id shows it's done, and the same id again does nothing.
     };
 
     Kind  kind = Kind::RequestSync;
@@ -113,6 +116,7 @@ struct Command {
     static Command setUnits(bool c)             { Command x; x.kind = Kind::SetUnits; x.celsius = c; return x; }
     static Command requestSync()                { return Command{}; }
     static Command startDayCount()              { Command x; x.kind = Kind::StartDayCount; return x; }
+    static Command factoryReset(uint16_t id)    { Command x; x.kind = Kind::FactoryReset; x.value = id; return x; }
     static Command setTuning(Tuning t, int32_t v) { Command x; x.kind = Kind::SetTuning; x.tuning = t; x.value = v; return x; }
     static Command setProfile(Profile p)          { Command x; x.kind = Kind::SetProfile; x.value = static_cast<int32_t>(p); return x; }
     static Command setStep(uint8_t i, float temp_c, uint16_t ramp_h, uint16_t hold_h)

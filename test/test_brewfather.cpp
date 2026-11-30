@@ -61,6 +61,7 @@ struct Store final : hal::SettingsStore {
     }
     bool setStr(const char * k, const char * v) override { s[k] = v; return true; }
     bool commit() override { return true; }
+    bool clear() override { return true; }
 };
 
 /* a Fermenting batch with our device attached, as Brewfather lists it (include=devices) */

@@ -17,6 +17,7 @@ public:
     virtual bool getStr(const char * key, char * out, size_t max) = 0;
     virtual bool setStr(const char * key, const char * value) = 0;
     virtual bool commit() = 0;
+    virtual bool clear() = 0;   // erase every key (factory reset); committed
 };
 
 /**

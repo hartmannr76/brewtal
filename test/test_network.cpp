@@ -71,6 +71,7 @@ struct MemStore final : hal::SettingsStore {
     }
     bool setStr(const char * k, const char * v) override { s[k] = v; return true; }
     bool commit() override { return true; }
+    bool clear() override { s.clear(); i.clear(); return true; }
 };
 
 hal::WifiNetwork ap(const char * ssid, int rssi, bool secured = true)

@@ -24,6 +24,7 @@ constexpr const char * kKeySchedOvrStep = "sch_ovr_step"; // ...and its step (-1
 constexpr const char * kKeyClock = "clk_s";      // day-count clock, seconds
 constexpr const char * kKeyDayStart = "day0_s";  // clock value when Day 1 began
 constexpr const char * kKeyClockUnix = "clk_unix"; // 1: the clock values are Unix time
+constexpr const char * kKeyResetId = "reset_id";   // the last FactoryReset done
 /* Clock values are saved as the bits of a uint32 in an i32 (Unix time passes 2^31 in 2038). */
 int32_t clockBits(uint32_t s) { return static_cast<int32_t>(s); }
 constexpr uint32_t kMinUnix = 1735689600u;   // 2025-01-01: anything earlier isn't a real time
@@ -39,6 +40,12 @@ int32_t to_centi(float c) { return static_cast<int32_t>(std::lround(c * 100.0f))
 Controller::Controller(ControlPort & port, hal::TempSensor & sensor, ControlLaw & law, OutputGuard & guard,
                        hal::SettingsStore * store, const Config & cfg)
     : port_(port), sensor_(sensor), law_(law), guard_(guard), store_(store), cfg_(cfg)
+{
+    defaults();
+}
+
+/* Everything the user can change, as the board was built (Config). */
+void Controller::defaults()
 {
     for(int i = 0; i < kModeCount; i++) st_.setpoint_c[i] = cfg_.setpoint_c[i];
     set_.heat_diff_c = cfg_.heat_diff_c;
@@ -88,6 +95,7 @@ void Controller::begin(uint32_t now)
             set_.step = static_cast<uint8_t>(os);
             override_c_ = static_cast<float>(v) / 100.0f;
         }
+        if(store_->getI32(kKeyResetId, v) && v > 0 && v <= 0xFFFF) st_.reset_id = static_cast<uint16_t>(v);
         if(store_->getI32(kKeyClockUnix, v)) clk_unix_ = v == 1;
         if(store_->getI32(kKeyClock, v)) clk_s_ = static_cast<uint32_t>(v);
         if(store_->getI32(kKeyDayStart, v) && static_cast<uint32_t>(v) <= clk_s_)
@@ -109,6 +117,41 @@ void Controller::begin(uint32_t now)
     hist_cnt_ = 0;
     started_ = true;
     syncHistory();
+}
+
+/* Settings › Factory reset: every saved setting goes, the targets, schedule and tuning are the
+ * board's defaults again and Day 1 begins now. The reading, the outputs (still under the guard's
+ * delays), the graph and the clock carry on. `id` is kept so a repeat (a re-sent command, or the
+ * display asking again after restarting) does nothing, and State shows it's done. */
+void Controller::factoryReset(uint16_t id, uint32_t now)
+{
+    if(id == 0 || id == st_.reset_id) return;
+    advanceClock(now);
+    const State keep = st_;
+    st_ = State{};
+    set_ = Settings{};
+    defaults();
+    st_.temp_c = keep.temp_c;
+    st_.temp_valid = keep.temp_valid;
+    st_.action = keep.action;
+    st_.wanted = keep.wanted;
+    st_.wait_s = keep.wait_s;
+    st_.reset_id = id;
+    sched_start_s_ = 0;
+    sched_from_c_ = 0.0f;
+    override_c_ = 0.0f;
+    day0_s_ = clk_s_;
+    if(store_) {
+        store_->clear();
+        store_->setI32(kKeyResetId, id);
+        store_->setI32(kKeyClockUnix, clk_unix_ ? 1 : 0);
+    }
+    saveClock();
+    updateDay();
+    applyTuning();
+    persist();
+    publishSettings(now);
+    last_eval_ = now - cfg_.period_ms;   // the new target takes effect on the next tick
 }
 
 void Controller::persist()
@@ -453,6 +496,9 @@ void Controller::handle(const Command & c, uint32_t now)
         }
         case Command::Kind::SetClock:
             setClock(static_cast<uint32_t>(c.value), now);
+            break;
+        case Command::Kind::FactoryReset:
+            if(c.value > 0 && c.value <= 0xFFFF) factoryReset(static_cast<uint16_t>(c.value), now);
             break;
         case Command::Kind::SetBatch: {
             /* An imported batch: its name, and the schedule (its steps already sent) running as if

@@ -192,10 +192,11 @@ public:
         commits++;
         return true;
     }
-    void clear()
+    bool clear() override
     {
         i32_.clear();
         str_.clear();
+        return true;
     }
 
     uint32_t commits = 0;

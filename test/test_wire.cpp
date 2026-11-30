@@ -75,6 +75,7 @@ TEST(codec_state_golden_v1)
     s.day = 260;
     s.wanted = Action::Heating;
     s.wait_s = 300;
+    s.reset_id = 513;
     uint8_t b[codec::kMaxEncoded];
     const size_t n = codec::encode(s, 0x1234, b, sizeof(b));
     /* ver 01, type 01, seq 3412 | e607 (2022) 6107 (1889) 6f00 (111) | 01 01 05 | 0401 | 03 'IPA'
@@ -82,7 +83,8 @@ TEST(codec_state_golden_v1)
      * instead. Fields appended later (rule 5) follow it; pin each one as it is added. */
     const std::string v1_original = "01013412" "e607" "6107" "6f00" "010105" "0401" "03495041";
     const std::string appended = "02"      /* #9 wanted: heating */
-                                 "2c01";   /* #10 wait_s: 300 */
+                                 "2c01"    /* #10 wait_s: 300 */
+                                 "0102";   /* #11 reset_id: 513 */
     CHECK_EQ(hex(bytes(b, n)), v1_original + appended);
 }
 
@@ -96,6 +98,7 @@ TEST(codec_state_from_an_older_controller_is_never_waiting)
     CHECK(m.state.action == Action::Cooling);
     CHECK(m.state.wanted == Action::Cooling);   // defaults to what it is doing
     CHECK_EQ(m.state.wait_s, static_cast<uint16_t>(0));
+    CHECK_EQ(m.state.reset_id, static_cast<uint16_t>(0));   // never reset
     CHECK_EQ(std::string(m.state.batch), std::string("IPA"));
 }
 
@@ -158,6 +161,7 @@ TEST(codec_round_trips)
     s.day = 7;
     s.wanted = Action::Cooling;
     s.wait_s = 65535;
+    s.reset_id = 65535;
     uint8_t b[codec::kMaxEncoded];
     size_t n = codec::encode(s, 9, b, sizeof(b));
     codec::Message m;
@@ -171,6 +175,13 @@ TEST(codec_round_trips)
     CHECK_EQ(m.state.day, static_cast<uint16_t>(7));
     CHECK(m.state.wanted == Action::Cooling);
     CHECK_EQ(m.state.wait_s, static_cast<uint16_t>(65535));
+    CHECK_EQ(m.state.reset_id, static_cast<uint16_t>(65535));
+
+    n = codec::encode(Command::factoryReset(40000), 5, b, sizeof(b));
+    CHECK(codec::decode(b, n, m) == codec::DecodeResult::Ok);
+    CHECK(m.command.kind == Command::Kind::FactoryReset);
+    CHECK_EQ(m.command.value, 40000);
+    CHECK(codec::decode(b, 9, m) == codec::DecodeResult::BadPayload);   // without its id: refused
 
     n = codec::encode(Command::setMode(Mode::Crash, true), 3, b, sizeof(b));
     CHECK(codec::decode(b, n, m) == codec::DecodeResult::Ok);
@@ -180,7 +191,7 @@ TEST(codec_round_trips)
     n = codec::encode(Command::startDayCount(), 4, b, sizeof(b));
     CHECK(codec::decode(b, n, m) == codec::DecodeResult::Ok);
     CHECK(m.command.kind == Command::Kind::StartDayCount);
-    b[4] = 12;  // a kind this version doesn't know is refused, not guessed at
+    b[4] = 13;  // a kind this version doesn't know is refused, not guessed at
     CHECK(codec::decode(b, n, m) == codec::DecodeResult::BadPayload);
 
     /* SetBatch: start + name, cut to 15 bytes without splitting a character */
@@ -396,6 +407,42 @@ TEST(remote_command_lost_on_the_wire_is_resent_without_snapping_back)
     CHECK_EQ(display.pendingCommands(), 1);
     now += 15000;
     run(1);
+    CHECK_EQ(display.pendingCommands(), 0);
+}
+
+TEST(remote_factory_reset_lost_on_the_wire_is_resent_until_done)
+{
+    Pipe d2c, c2d;
+    PipeStream ds(&d2c, &c2d), cs(&c2d, &d2c);
+    StreamPacketLink dl(ds), cl(cs);
+    RemoteControllerProxy display(dl, 3000, 500, 15000);
+    RemoteUiProxy uiside(cl);
+    ConstSensor sensor(20.0f);
+    DeadbandLaw law(0.2f);
+    NullOut h, c;
+    OutputGuard guard(&h, &c, {});
+    Controller ctl(uiside, sensor, law, guard, nullptr, Controller::Config{});
+    uint32_t now = 1;
+    auto run = [&](int steps) {
+        for(int i = 0; i < steps; i++) {
+            display.service(now);
+            ctl.tick(now);
+            now += 20;
+        }
+    };
+    run(5);
+    display.send(Command::setSetpoint(Mode::Ferment, 21.0f));
+    run(5);
+    CHECK_NEAR(ctl.state().setpoint_c[0], 21.0, 0.01);
+
+    display.send(Command::factoryReset(77));
+    d2c.q.clear();                      // lost on the cable
+    run(1);
+    CHECK_EQ(ctl.state().reset_id, static_cast<uint16_t>(0));
+    CHECK_EQ(display.pendingCommands(), 1);
+    run(30);                            // re-sent: done, and confirmed by State
+    CHECK_EQ(ctl.state().reset_id, static_cast<uint16_t>(77));
+    CHECK_NEAR(ctl.state().setpoint_c[0], Controller::Config{}.setpoint_c[0], 0.01);
     CHECK_EQ(display.pendingCommands(), 0);
 }
 
