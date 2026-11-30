@@ -9,7 +9,7 @@
  *   - CO5300 AMOLED over QSPI: CS 12, CLK 38, D0..D3 4..7, RST 39 (TE 13 unused). The visible
  *     466 columns start at column 6; writes must be 2-px aligned. No backlight pin: brightness is
  *     panel command 0x51.
- *   - CST9217 touch at 0x5A on I2C (SDA 15, SCL 14), RST 40, INT 11 (unused: polled).
+ *   - CST9217 touch at 0x5A on I2C (SDA 15, SCL 14), RST 40, INT 11 (read on INT).
  *     The BSP mirrors X and Y.
  *   - Also on that I2C bus, unused here: AXP2101 PMIC 0x34 (left at its power-on rails, as the BSP
  *     does), TCA9554 expander 0x20, QMI8658 IMU, PCF85063 RTC, ES8311/ES7210 audio.
@@ -52,6 +52,7 @@
 #define I2C_SDA_PIN          15
 #define I2C_SCL_PIN          14
 #define TOUCH_RST_PIN        40
+#define TOUCH_INT_PIN        11       /* the chip pulls it low with each new report */
 
 /* Encoder on the header: A and B to GPIO16/17, the common pin to GND; the push switch (if it has
  * one) between GPIO18 and GND. Internal pull-ups are on; -1 = no push switch (tap the screen). */

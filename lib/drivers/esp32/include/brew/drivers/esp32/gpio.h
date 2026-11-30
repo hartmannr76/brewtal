@@ -32,4 +32,18 @@ private:
     bool pullup_;
 };
 
+/** Counts falling edges on a pin (an interrupt), e.g. a touch chip's INT line. */
+class EspGpioEdge final : public hal::EdgeIn {
+public:
+    explicit EspGpioEdge(int pin, bool pullup = true) : pin_(pin), pullup_(pullup) {}
+    bool begin();
+    uint32_t edges() override { return count_; }
+
+private:
+    static void isr(void * self);
+    int pin_;
+    bool pullup_;
+    volatile uint32_t count_ = 0;
+};
+
 }  // namespace brew::drivers

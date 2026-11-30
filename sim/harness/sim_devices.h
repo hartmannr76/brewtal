@@ -50,6 +50,16 @@ private:
 };
 
 /** Relay / LED output: remembers its level and how it has been used. */
+/** An interrupt line: pulse() counts an edge. */
+class SimEdge final : public hal::EdgeIn {
+public:
+    void pulse() { n_++; }
+    uint32_t edges() override { return n_; }
+
+private:
+    uint32_t n_ = 0;
+};
+
 class SimRelay final : public hal::DigitalOut {
 public:
     explicit SimRelay(const uint32_t & clock) : clock_(clock) {}

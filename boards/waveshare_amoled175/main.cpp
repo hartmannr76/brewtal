@@ -81,8 +81,9 @@ EspQspiBrightness brightness(panel);
 /* ---------------- touch + encoder ---------------- */
 EspI2cBus i2c({ .port = 0, .sda = I2C_SDA_PIN, .scl = I2C_SCL_PIN, .hz = 400000 });
 EspGpioOut touchReset(TOUCH_RST_PIN, true);
+EspGpioEdge touchInt(TOUCH_INT_PIN);   // read the chip only when it signals (see cst92xx.h)
 Cst92xxTouch touch(i2c, { .addr = TOUCH_ADDR, .width = 466, .height = 466, .x_offset = 0, .y_offset = 0,
-                          .swap_xy = false, .mirror_x = true, .mirror_y = true });
+                          .swap_xy = false, .mirror_x = true, .mirror_y = true }, &touchInt);
 EspPcntEncoder encoder({ .pin_a = ENCODER_A_PIN, .pin_b = ENCODER_B_PIN });
 #if ENCODER_SW_PIN >= 0
 EspGpioIn knobSwitch(ENCODER_SW_PIN, /* pullup */ true);
@@ -150,6 +151,7 @@ void setup()
     touchReset.write(true);  delayMs(50);
     i2c.begin();
     i2c.scan();
+    if(!touchInt.begin()) Serial.println("touch INT pin setup failed");
 #if ENCODER_SW_PIN >= 0
     knobSwitch.begin();
 #endif

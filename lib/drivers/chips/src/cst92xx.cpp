@@ -11,10 +11,25 @@ constexpr size_t kReportLen = 10;
 
 bool Cst92xxTouch::begin()
 {
+    if(irq_) seen_ = irq_->edges();
     return bus_.probe(cfg_.addr);
 }
 
 bool Cst92xxTouch::read(hal::TouchPoint & out)
+{
+    if(irq_) {
+        const uint32_t e = irq_->edges();
+        const bool fresh = e != seen_;
+        seen_ = e;
+        if(!fresh && (!down_ || ++quiet_ < kQuietReads)) return false;   // nothing new
+        quiet_ = 0;
+    }
+    if(!readReport(out)) return false;
+    down_ = out.pressed;
+    return true;
+}
+
+bool Cst92xxTouch::readReport(hal::TouchPoint & out)
 {
     uint8_t d[kReportLen];
     {

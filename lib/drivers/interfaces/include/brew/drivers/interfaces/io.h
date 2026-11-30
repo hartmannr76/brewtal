@@ -16,6 +16,14 @@ public:
     virtual bool read() = 0;   // electrical level: true = high
 };
 
+/** A line that counts its edges, e.g. a chip's "new data" interrupt: short pulses a level poll
+ *  would miss. Compare edges() with the value you saw last. */
+class EdgeIn {
+public:
+    virtual ~EdgeIn() = default;
+    virtual uint32_t edges() = 0;   // edges so far (wraps)
+};
+
 class DigitalOut {
 public:
     virtual ~DigitalOut() = default;

@@ -166,3 +166,42 @@ TEST(cst92xx_reads_acks_and_transforms)
     CHECK(!t.read(p));
     CHECK(!t.begin());
 }
+
+namespace {
+struct Edges final : hal::EdgeIn {
+    uint32_t n = 0;
+    uint32_t edges() override { return n; }
+};
+}  // namespace
+
+TEST(cst92xx_reads_only_when_int_signals)
+{
+    Cst92Bus bus;
+    Edges irq;
+    Cst92xxTouch t(bus, Cst92xxTouch::Config{}, &irq);
+    CHECK(t.begin());
+    hal::TouchPoint p;
+
+    /* quiet line: no bus traffic at all, and "no new sample" */
+    bus.report = { 0x06, 0x12, 0x0A, 0xC5, 0x00, 0x01, 0xAB, 0, 0, 0 };
+    for(int i = 0; i < 50; i++) CHECK(!t.read(p));
+    CHECK(bus.writes.empty() && bus.lastReg.empty());
+
+    /* the chip signals: one read (and ack) */
+    irq.n++;
+    CHECK(t.read(p));
+    CHECK(p.pressed);
+    CHECK_EQ(bus.writes.size(), static_cast<size_t>(1));
+    CHECK(!t.read(p));   // nothing new since
+
+    /* finger down and INT silent for kQuietReads reads: read anyway (a missed lift can't stick) */
+    bus.report = { 0x00, 0, 0, 0, 0, 0x00, 0xAB, 0, 0, 0 };
+    for(int i = 2; i < Cst92xxTouch::kQuietReads; i++) CHECK(!t.read(p));   // the read above was quiet #1
+    CHECK(t.read(p));
+    CHECK(!p.pressed);
+    CHECK_EQ(bus.writes.size(), static_cast<size_t>(2));
+
+    /* lifted: no more fallback reads while the line stays quiet */
+    for(int i = 0; i < 3 * Cst92xxTouch::kQuietReads; i++) CHECK(!t.read(p));
+    CHECK_EQ(bus.writes.size(), static_cast<size_t>(2));
+}
