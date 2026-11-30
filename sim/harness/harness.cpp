@@ -436,7 +436,7 @@ void Harness::forgetTuning() { Controller::forgetTuning(settings_); }
 
 void Harness::factoryReset()
 {
-    settings_.clear();
+    settings_.clear();   // also forgets that WiFi setup was offered: it opens, as on a new board
     wifi_setup_->forget(ui_ms_);
     buildController();
     log("Controller factory reset: settings wiped");

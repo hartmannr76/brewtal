@@ -53,8 +53,15 @@ struct FakeWifi final : hal::Wifi {
 
 struct MemStore final : hal::SettingsStore {
     std::map<std::string, std::string> s;
-    bool getI32(const char *, int32_t &) override { return false; }
-    bool setI32(const char *, int32_t) override { return true; }
+    std::map<std::string, int32_t> i;
+    bool getI32(const char * k, int32_t & o) override
+    {
+        auto it = i.find(k);
+        if(it == i.end()) return false;
+        o = it->second;
+        return true;
+    }
+    bool setI32(const char * k, int32_t v) override { i[k] = v; return true; }
     bool getStr(const char * k, char * o, size_t m) override
     {
         auto it = s.find(k);
@@ -213,6 +220,60 @@ TEST(wifi_saved_network_joins_quietly_and_retries_with_backoff)
     w.link_ = hal::WifiLink::Up;
     s.tick(t + 100);
     CHECK(s.status().phase == SetupPhase::Connected);
+}
+
+TEST(wifi_setup_opens_by_itself_only_until_it_has_been_offered_once)
+{
+    FakeWifi w;
+    MemStore st;
+    {   /* a new board: setup opens; the user skips it */
+        WifiSetup s(w, &st, WifiSetup::Config{});
+        s.begin(0);
+        CHECK(s.status().phase == SetupPhase::Hotspot);
+        s.cancelSetup(1000);
+        CHECK(s.status().phase == SetupPhase::Off);
+    }
+    {   /* every later start: no network, but no setup either (it's in the menu) */
+        FakeWifi w2;
+        WifiSetup s(w2, &st, WifiSetup::Config{});
+        s.begin(0);
+        s.tick(0);
+        CHECK(s.status().phase == SetupPhase::Off);
+        CHECK(!w2.ap);
+        s.startSetup(100);   // Settings > WiFi > Set up WiFi
+        CHECK(s.status().phase == SetupPhase::Hotspot);
+    }
+    {   /* a setup that times out counts too */
+        FakeWifi w3;
+        MemStore st3;
+        WifiSetup::Config cfg;
+        cfg.setup_timeout_ms = 60000;
+        WifiSetup s(w3, &st3, cfg);
+        s.begin(0);
+        s.tick(60000);
+        CHECK(s.status().phase == SetupPhase::Off);
+        WifiSetup again(w3, &st3, cfg);
+        again.begin(70000);
+        CHECK(again.status().phase == SetupPhase::Off);
+    }
+    {   /* a factory reset (settings wiped): a first start again */
+        FakeWifi w4;
+        MemStore wiped;
+        WifiSetup s(w4, &wiped, WifiSetup::Config{});
+        s.begin(0);
+        CHECK(s.status().phase == SetupPhase::Hotspot);
+    }
+    {   /* powered off mid-setup, before deciding: it opens again */
+        FakeWifi w5;
+        MemStore st5;
+        {
+            WifiSetup s(w5, &st5, WifiSetup::Config{});
+            s.begin(0);
+        }
+        WifiSetup s(w5, &st5, WifiSetup::Config{});
+        s.begin(0);
+        CHECK(s.status().phase == SetupPhase::Hotspot);
+    }
 }
 
 TEST(wifi_setup_closes_on_skip_or_timeout_and_reopens_from_the_menu)

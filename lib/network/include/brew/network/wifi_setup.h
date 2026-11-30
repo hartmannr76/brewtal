@@ -3,7 +3,10 @@
  * hal::SettingsStore, so it is unit-tested on the host and runs unchanged in the web harness.
  *
  *   first start, nothing saved  ->  Hotspot: the setup network is up, its name and password
- *                                   are on the dial (and in a QR code)
+ *                                   are on the dial (and in a QR code). Only the first start (a
+ *                                   new board, or settings wiped by a factory reset): once setup
+ *                                   has closed (skipped, timed out or done) later starts don't
+ *                                   open it, and it opens from the menu (startSetup)
  *   a phone joins it            ->  PhoneJoined: the setup page is open on the phone
  *   the user picks a network    ->  Connecting (the setup network stays up meanwhile)
  *     refused                   ->  back to Hotspot/PhoneJoined with an error on dial and page
@@ -63,7 +66,7 @@ public:
 
     WifiSetup(hal::Wifi & wifi, hal::SettingsStore * store, const Config & cfg);
 
-    /** Saved WiFi: joins it quietly. Nothing saved: opens setup. */
+    /** Saved WiFi: joins it quietly. Nothing saved: opens setup, unless it was offered before. */
     void begin(uint32_t now_ms);
     void tick(uint32_t now_ms);
 
@@ -85,6 +88,9 @@ public:
     static void makePassword(uint32_t rnd, char * out, size_t n);
 
 private:
+    bool offeredBefore();
+    void markOffered();
+
     void setPhase(SetupPhase p);
     void openAp(uint32_t now);
     void closeAp();

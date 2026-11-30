@@ -9,6 +9,7 @@ namespace {
 /* Settings keys (typed key/value pairs; NVS keys are at most 15 characters). */
 constexpr const char * kKeySsid = "wifi_ssid";
 constexpr const char * kKeyPass = "wifi_pass";
+constexpr const char * kKeyOffered = "wifi_offered";   // 1: setup has opened and closed once
 
 /* Has `t` been reached? Unsigned millis, so this stays right across the 49-day wrap. */
 bool reached(uint32_t now, uint32_t t) { return static_cast<int32_t>(now - t) >= 0; }
@@ -77,9 +78,22 @@ void WifiSetup::begin(uint32_t now)
         retry_at_ = now + retry_ms_;
         wifi_.connect(saved_ssid_, saved_pw_);
     }
-    else {
-        startSetup(now);
+    else if(!offeredBefore()) {
+        startSetup(now);   // a new board (or wiped settings): offer setup once
     }
+}
+
+bool WifiSetup::offeredBefore()
+{
+    int32_t v = 0;
+    return store_ && store_->getI32(kKeyOffered, v) && v != 0;
+}
+
+void WifiSetup::markOffered()
+{
+    if(!store_ || offeredBefore()) return;
+    store_->setI32(kKeyOffered, 1);
+    store_->commit();
 }
 
 bool WifiSetup::setupOpen() const
@@ -132,6 +146,7 @@ void WifiSetup::cancelSetup(uint32_t now)
 
 void WifiSetup::afterSetup(uint32_t now)
 {
+    markOffered();   // skipped, timed out or done: the next start doesn't open it by itself
     copy(st_.ssid, sizeof(st_.ssid), saved_ssid_);
     if(!saved_ssid_[0]) {
         setPhase(SetupPhase::Off);
@@ -250,6 +265,7 @@ void WifiSetup::tick(uint32_t now)
                 st_.error = SetupError::None;
                 retry_ms_ = cfg_.retry_min_ms;
                 setPhase(SetupPhase::Connected);
+                markOffered();
                 lingering_ = true;   // let the page show it worked, then close the setup network
                 linger_until_ = now + cfg_.linger_ms;
             }
