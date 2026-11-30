@@ -74,6 +74,29 @@ CrowPanel. LVGL repaints the *whole box* of any object it thinks changed a lot, 
 
 Measure, don't guess: `tools/device_bench.py` (below) reports px repainted per frame for each phase.
 
+## Touch: what must keep working (and what checks it)
+
+Touch was confirmed good on the AMOLED 1.75 on 2026-11-30. Don't regress it:
+
+- **The target follows the finger for the whole drag**, including on the ring at the glass edge.
+  - Touch chips are read only when their INT line signals (`Cst92xxTouch` with a `hal::EdgeIn`). Polled
+    every 10 ms, the CST9217 dropped fingers near the edge after 80-370 ms.
+  - Checked by the unit test `cst92xx_reads_only_when_int_signals`; edge tracking itself only on the device.
+- **Press and hold on the target dot starts adjusting.** Nothing commits while a finger is down; lifting
+  commits. A hold without moving changes nothing.
+- **A tap in the middle is the knob press.** Touches in the ring band never open the menu.
+- **Lists scroll and flick without opening a row; a tap opens the row under it.** A fast knob spin on a
+  list counts every detent.
+- These behaviours are checked by `harness_check` (touch section) and the model tests (`ui_model_touch_*`).
+- **Latency:**
+  - LVGL reads touch every `LvglPort::kTouchReadMs` (10 ms), and objects at opacity 0 are hidden
+    (`kit_opa_exec`).
+  - The bench's ring_drag and list_drag phases drive a virtual finger and report `lag_ms` / `lag_max_ms`
+    (finger -> screen).
+  - `bench_check` (ctest) gates those at 5% on the host.
+  - `tools/device_bench.py --check` gates `lag_ms` at 15% on the device. AMOLED 1.75 reference: ring drag
+    27 ms, list drag 39 ms.
+
 ## Wire format rules (keep the nanopb migration a one-file change)
 
 1. App code never touches the wire format. Only `lib/core/src/codec.cpp` turns domain types into

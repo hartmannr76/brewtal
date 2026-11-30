@@ -43,6 +43,8 @@ const Rule kRules[] = {
     { "avg_ms", -1, false },
     { "max_ms", -1, false },
     { "frames", +1, false },
+    { "lag_ms", -1, true },                  // finger -> screen (finger phases), estimated like fps
+    { "lag_max_ms", -1, true },
 };
 constexpr double kTolerance = 0.05;   // the numbers are deterministic: 5% is a real change
 
@@ -110,12 +112,13 @@ int main(int argc, char ** argv)
     h.setDemo(true);   /* the device bench is a demo build: same pill, same work */
     h.frame(16);
     brew::bench::FrameMeter meter;
-    meter.attach(h.display(), nullptr);
+    static uint32_t clock_ms = 0;   /* the virtual clock, for the finger phases' lag */
+    meter.attach(h.display(), [] { return static_cast<int64_t>(clock_ms) * 1000; });
     meter.setCostModel({ brew::sim::kBenchBaseUs, brew::sim::kBenchUsPerPx });
     static std::string text;
     brew::bench::Bench bench(h.bridge(), meter, [](const char * line) { text += line; text += '\n'; }, h.wifiSetup());
     h.setUiLoopHook([](void * b, uint32_t now) { static_cast<brew::bench::Bench *>(b)->step(now); }, &bench);
-    uint32_t clock_ms = h.uiMs();
+    clock_ms = h.uiMs();
     for(int guard = 0; !bench.done() && guard < 100000; guard++) {
         const uint32_t frames = meter.frames();
         h.frame(clock_ms += 5);

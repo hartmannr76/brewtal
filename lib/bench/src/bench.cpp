@@ -1,5 +1,6 @@
 #include "brew/bench/bench.h"
 
+#include "brew/app/lvgl_port.h"
 #include "brew/app/ui_bridge.h"
 #include "brew/input.h"
 #include "brew/network/wifi_setup.h"
@@ -69,7 +70,12 @@ void FrameMeter::onEvent(lv_event_t * e)
         case LV_EVENT_REFR_READY: {
             if(!m->rendered_) break;   // nothing was redrawn this cycle
             if(m->finger_us_ >= 0 && m->start_us_ >= m->finger_read_us_ && m->micros_) {
-                const uint32_t lag = static_cast<uint32_t>(m->micros_() - m->finger_us_);
+                /* on the host the clock stands still during a frame: add the frame's modelled time */
+                const int64_t end_us = m->modelled_
+                                           ? m->start_us_ + static_cast<int64_t>(m->model_.base_us +
+                                                                                 m->model_.us_per_px * static_cast<double>(m->frame_px_))
+                                           : m->micros_();
+                const uint32_t lag = static_cast<uint32_t>(end_us - m->finger_us_);
                 for(FrameWindow * w : m->win_) {
                     if(!w) continue;
                     w->lag_sum_us += lag;
@@ -283,7 +289,7 @@ void Bench::finger(int32_t x, int32_t y, bool down)
         lv_indev_set_type(finger_, LV_INDEV_TYPE_POINTER);
         lv_indev_set_user_data(finger_, this);
         lv_indev_set_read_cb(finger_, fingerReadCb);
-        lv_timer_set_period(lv_indev_get_read_timer(finger_), 10);   // as LvglPort::addTouch
+        lv_timer_set_period(lv_indev_get_read_timer(finger_), app::LvglPort::kTouchReadMs);   // as the panel's
     }
     if(x == fx_ && y == fy_ && down == fdown_) return;
     fx_ = x;

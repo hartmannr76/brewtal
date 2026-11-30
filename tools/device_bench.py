@@ -36,8 +36,10 @@ RESULTS = os.path.join(ROOT, 'bench', 'results.csv')
 FIELDS = ['run_at', 'commit', 'dirty', 'env', 'note', 'phase', 'metric', 'value']
 
 # metric -> +1 higher is better, -1 lower is better. Only these can fail --check; the rest are shown.
-KEY = {'fps': +1, 'avg_ms': -1, 'display_ready_ms': -1, 'screens_ms': -1, 'internal_free_kb': +1}
-INFO = {'max_ms': -1, 'px_per_frame': -1, 'rendered_px_per_frame': -1, 'frames': +1, 'largest_block_kb': +1}
+KEY = {'fps': +1, 'avg_ms': -1, 'display_ready_ms': -1, 'screens_ms': -1, 'internal_free_kb': +1,
+       'lag_ms': -1}   # lag_ms: finger -> screen in the ring_drag / list_drag phases
+INFO = {'max_ms': -1, 'px_per_frame': -1, 'rendered_px_per_frame': -1, 'frames': +1, 'largest_block_kb': +1,
+        'lag_max_ms': -1}
 TOLERANCE = 0.15   # identical runs agree within ~3% (measured 2026-11-25)
 
 
