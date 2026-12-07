@@ -25,8 +25,8 @@ Source column below says where each number came from.
 
 | Item | What is open |
 | --- | --- |
-| J1/J7/J8 terminal part | The footprint, silkscreen, courtyard and 3D placeholder are the **Metz Connect RT02703HBLC**, but verify.py checks the pads against the **Phoenix 1731035**. Pick the part, then check its drawing: pitch, pin size, body outline and wire-entry height |
-| Metz RT02703HBLC rating and height | Current/voltage rating and body height not confirmed. The 15.0 mm height is **assumed**, because the datasheet drawing couldn't be read (only the 4.1 mm pin length came from it) |
+| J1/J7/J8 body | The part is the Phoenix 1731035, but the footprint's body outline, silkscreen, courtyard and 3D placeholder still come from the **Metz Connect RT02703HBLC**. Check the Phoenix body against its drawing, including that the J7 and J8 bodies fit side by side, and check its wire-entry height for the gland z. Mount each block with its wire entry facing the board edge, beside the L/N/PE labels |
+| J1/J7/J8 height | The 15.0 mm body height in the 3D placeholder is **assumed**: it came from the Metz part, whose drawing couldn't be read. The Phoenix height isn't checked |
 | K1/K2 body | Footprint holes checked (above), but the body height (15.7 mm) came from Omron's datasheet **via search results**, not the drawing itself. Ricky hasn't measured a part |
 | U1 DevKit length and height | Length past the last pins at each end isn't measured: the antenna end must sit over the keep-out, and the USB end must clear the corner column at board y 95.5. The 15.8 mm stack height is **assumed** |
 | Box corner columns | The column envelope (and the board's corner notches) came from the panel's notches. Measure the real 1554P columns at standoff height |

@@ -121,7 +121,7 @@ except the GND points, which are loops (Keystone 5010-5014).
 | --- | --- | --- | --- |
 | TP1 | +5V_PS (HLK output, before D1) | PSU | 60, 93.5 |
 | TP2 | +5V | 5V | 63.5, 93.5 |
-| TP3 | DEVKIT_5V | DEV | 70.5, 88 |
+| TP3 | DEVKIT_5V | DEV | 69.8, 88 |
 | TP4 | +5V_HEAD (after F3) | HEAD | 60, 88 |
 | TP5 | +3V3 | 3V3 | 67, 93.5 |
 | TP6 / TP7 | Q1_G / Q2_G (after the gate resistor) | Q1_G / Q2_G | 80, 13 / 83.5, 13 |

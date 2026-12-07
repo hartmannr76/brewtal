@@ -35,7 +35,7 @@ From the schematic's values and footprints. The LCSC numbers aren't in the schem
 | --- | --- | --- | --- |
 | K1, K2 | 2 | Omron G2RL-1A-E-DC5 relay (5 V coil, 1 Form A, 16 A) | `BrewDial:Relay_SPST_Omron_G2RL-1A-E_Slot` |
 | PS1 | 1 | Hi-Link HLK-5M05 (5 V, 5 W) | `BrewDial:Converter_ACDC_Hi-Link_HLK-5Mxx_Slot` |
-| J1, J7, J8 | 3 | 3-pole screw terminal, 7.5 mm pitch | `BrewDial:TerminalBlock_MetzConnect_RT02703HBLC_Pad3.5mm`. Which part to buy is still open: see [verification.md](verification.md) |
+| J1, J7, J8 | 3 | Phoenix 1731035 (MKDS 3/3-7.5), 3-pole screw terminal, 7.5 mm pitch | `BrewDial:TerminalBlock_MetzConnect_RT02703HBLC_Pad3.5mm`. The pads match the Phoenix part; the body outline and silkscreen are the Metz part's. Wire entry faces the board edge, beside the L/N/PE labels |
 | F1, F2 | 2 | Schurter 0031.8201 5x20 fuse holder | KiCad `Fuseholder_Cylinder-5x20mm_Schurter_0031_8201_Horizontal_Open` |
 | RV1 | 1 | 10D271K varistor, 275 VAC, 12 mm disc (optional) | 7.5 mm pitch |
 | U1 | 2 | 1x22 female header, 2.54 mm (DevKit sockets) | Rows 25.4 mm apart |
