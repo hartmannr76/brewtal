@@ -16,7 +16,7 @@ Source column below says where each number came from.
 | K1/K2 Omron G2RL-1A-E | Six 1.3 mm holes in rows 7.5 mm apart. Coil pins at 0, contact pin 13 at 20 mm, contact pin 14 at 25 mm | Omron G2RL drawing (README checks, 2026-12-07). verify.py checks the pads against these numbers |
 | PS1 HLK-5M05 | AC pins 6.0 mm apart. Outputs 18 mm apart and 33.6 mm from the AC pins | Hi-Link drawing. verify.py |
 | F1/F2 Schurter 0031.8201 | 1.3 mm holes 22.5 mm apart, 2.7 mm centre peg hole | Schurter OGN drilling diagram. verify.py |
-| J1/J7/J8 pads | 7.5 mm pitch, 0.9 mm square pins (1.4 mm drill fitted) | **Phoenix 1731035** datasheet. See the open item below |
+| J1/J7/J8 pads | 7.5 mm pitch, 0.9 mm square pins (1.4 mm drill fitted) | **Phoenix 1731035** datasheet: the part bought for v1. Its body is still open, see below |
 | Board outline | 100 x 100 mm, 2 layers, edge clearances | verify.py against JLCPCB's limits |
 | Mains copper and isolation | Track widths, locked tracks, 6 / 3 / 1 / 2.9 / 0.5 mm rules, isolation strip, antenna keep-out | verify.py and KiCad DRC |
 | Box and panel numbers | 1554P inside sizes, insert pattern 98 x 56, 1554NPL panel 107.70 x 106.68 with corner notches | Hammond 1554P drawing REV 01.04.2026. From the drawing, **not measured** |
@@ -34,4 +34,3 @@ Source column below says where each number came from.
 | Gland positions | All wall positions are planned from the drawing, not test-fitted |
 | 3D models | K1/K2, J1/J7/J8 and U1 use **placeholder boxes** (`../lib/3d/`), not vendor models. Only PS1 uses KiCad's model |
 | U2 MCP23008 INT | No pull-up on the board. Firmware must enable GPIO12's internal pull-up, or set INT to push-pull |
-| Isolation slot note | The schematic note says "slot ~6 mm wide". The board has a 2 mm slot inside a 6 mm copper keep-out, as in [README.md](README.md). The note is out of date |

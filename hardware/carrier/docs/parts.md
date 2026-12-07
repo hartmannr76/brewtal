@@ -27,7 +27,7 @@ From the schematic's values and footprints. The LCSC numbers aren't in the schem
 
 | Ref | Value | Footprint | Notes |
 | --- | --- | --- | --- |
-| U2 | MCP23008-E/SO, I2C address 0x20 | SOIC-18W | Optional I/O expander for J9. It was out of stock at JLCPCB in 2026-12, so `jlc_assembly.py` leaves it out. The pads are there for hand-soldering. The schematic doesn't flag it DNP |
+| U2 | MCP23008-E/SO, I2C address 0x20 | SOIC-18W | Optional I/O expander for J9. It was out of stock at JLCPCB in 2026-12, so `jlc_assembly.py` leaves it out. The pads are there for hand-soldering. Flagged DNP in the schematic and PCB |
 
 ## Hand-solder (through-hole)
 

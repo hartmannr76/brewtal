@@ -8948,7 +8948,7 @@
 		)
 		(uuid "751e6acc-5d01-5ccf-ba35-5b95c7ad15c4")
 	)
-	(text "ISOLATION: routed slot ~6 mm wide between mains and LV zones (reinforced insulation,\n>= 6 mm creepage/clearance). PS1, K1, K2 straddle the slot: AC/contact pins on the\nmains side, 5 V / coil pins on the LV side. N and PE run straight from J1 to J7/J8.\nK1/K2: Omron G2RL-1A-E-DC5 (5 V coil, 1 Form A, 16 A high-capacity)."
+	(text "ISOLATION: 2 mm routed slot inside a 6 mm copper keep-out between mains and LV zones\n(reinforced insulation, >= 6 mm creepage/clearance). PS1, K1, K2 straddle the slot:\nAC/contact pins on the mains side, 5 V / coil pins on the LV side. N and PE run straight\nfrom J1 to J7/J8. K1/K2: Omron G2RL-1A-E-DC5 (5 V coil, 1 Form A, 16 A high-capacity)."
 		(exclude_from_sim no)
 		(at 25.4 241.3 0)
 		(effects
@@ -15131,7 +15131,7 @@
 		(exclude_from_sim no)
 		(in_bom yes)
 		(on_board yes)
-		(dnp no)
+		(dnp yes)
 		(uuid "9c9aa2fe-2439-5967-a376-efa7b7035115")
 		(property "Reference" "U2"
 			(at 453.39 323.85 0)
