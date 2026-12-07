@@ -34,6 +34,8 @@ As of commit 40d6c6a:
   only connected when **JP1 is closed**.
 - **Not used by firmware yet:** sensor 2 (GPIO4), the ID pins (GPIO1/2), I2C (GPIO8/9), U2 (GPIO12/13), AUX1/2
   (GPIO10/11) and CH3/CH4 (GPIO15/16).
+- **Optional MAX31865 probe module:** GPIO2 (CS), GPIO4 (SDO), GPIO15 (CLK) and GPIO16 (SDI), on J5 and J3. See
+  [temp-probe.md](temp-probe.md). No firmware yet.
 - **Head side of the link.** Both display envs use UART1 on GPIO43 (TX) / GPIO44 (RX) of their own board:
   `boards/crowpanel21/board_config.h` (env `crowpanel21_display`, pins still marked TODO, unconfirmed on the unit) and
   `boards/waveshare_amoled175/board_config.h`. The head cable crosses the lines: head TX (43) -> J2-6 (HEAD_RX, GPIO18),

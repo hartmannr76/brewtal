@@ -19,6 +19,7 @@ as [../README.md](../README.md).
 | [box-wiring.md](box-wiring.md) | Cords, glands, earth bond and nylon hardware in the box |
 | [pinout.md](pinout.md) | Every connector, jumper, test point and used DevKit pin |
 | [gpio-map.md](gpio-map.md) | ESP32-S3 GPIO to net to firmware, plus the pins to avoid |
+| [temp-probe.md](temp-probe.md) | Planned PT100 probe module: jack, MAX31865 jumpers and wiring to the carrier |
 | [parts.md](parts.md) | BOM by who fits each part: JLCPCB, hand-solder, off-board |
 | [prototyping.md](prototyping.md) | The breadboard setups used before the carrier |
 | [verification.md](verification.md) | What has been checked against drawings or measured, and what hasn't |
