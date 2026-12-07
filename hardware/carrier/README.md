@@ -5,6 +5,8 @@ an HLK-5M05 supply, the head connector, two sensor ports, Qwiic and an optional 
 2 layers, 1.6 mm, 1 oz, **100 x 100 mm** (JLCPCB's lowest-price size), with a notch in each corner for the
 enclosure's lid-screw columns. Made with **KiCad 10.0.7**. Enclosure: **Hammond 1554P2GY** + **1554NPL** steel panel.
 
+Wiring diagrams, pinout, GPIO map, parts and verification status: [docs/README.md](docs/README.md).
+
 > Mains voltage. The board has a routed isolation slot with a 6 mm copper keep-out between the
 > mains zone (left) and the low-voltage zone (right); PS1, K1 and K2 straddle it. Review the
 > open checks below before ordering, and never work on it with J1 powered.
