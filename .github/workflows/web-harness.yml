@@ -100,13 +100,13 @@ jobs:
         run: node sim/harness/web_e2e.js sim/build-web-480/web
 
       - name: Authenticate to GCP (failed trace upload)
-        if: failure() && steps.e2e.outcome == 'failure' && vars.GCS_CI_BUCKET != '' && secrets.GCP_CI_SA_KEY != ''
+        if: failure() && steps.e2e.outcome == 'failure' && vars.GCS_CI_BUCKET != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
         uses: google-github-actions/auth@v2
         with:
           credentials_json: ${{ secrets.GCP_CI_SA_KEY }}
 
       - name: Upload failed trace to GCS
-        if: failure() && steps.e2e.outcome == 'failure' && vars.GCS_CI_BUCKET != '' && secrets.GCP_CI_SA_KEY != ''
+        if: failure() && steps.e2e.outcome == 'failure' && vars.GCS_CI_BUCKET != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
         uses: google-github-actions/upload-cloud-storage@v2
         with:
           path: sim/build-web-480/trace.zip
@@ -114,7 +114,7 @@ jobs:
           parent: false
 
       - name: Link failed Playwright trace
-        if: failure() && steps.e2e.outcome == 'failure' && vars.GCS_CI_BUCKET != '' && secrets.GCP_CI_SA_KEY != ''
+        if: failure() && steps.e2e.outcome == 'failure' && vars.GCS_CI_BUCKET != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
         run: |
           TRACE_URL="https://storage.googleapis.com/${{ vars.GCS_CI_BUCKET }}/traces/run-${{ github.run_id }}/trace.zip"
           VIEW_URL="https://trace.playwright.dev/?trace=${TRACE_URL}"
