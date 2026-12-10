@@ -1,5 +1,7 @@
 # Builds the web test harness (real firmware on fake devices, compiled to WebAssembly),
-# smoke-tests it, and publishes it to GitHub Pages.
+# smoke-tests it in Node and headless Chromium (Playwright), and publishes it to GitHub Pages.
+# Hardware-only (hardware/) and docs-only (docs/, *.md) PRs skip the Emscripten build while
+# still passing the `Web Gate` check.
 #
 # One-time setup: repo Settings -> Pages -> Build and deployment -> Source: "GitHub Actions".
 name: Web harness
@@ -18,7 +20,40 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    name: Detect changes
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.result.outputs.code }}
+    steps:
+      - uses: actions/checkout@v4
+        if: github.event_name == 'pull_request'
+
+      - uses: dorny/paths-filter@v3
+        id: filter
+        if: github.event_name == 'pull_request'
+        with:
+          filters: |
+            code:
+              - '**'
+              - '!docs/**'
+              - '!hardware/**'
+              - '!**.md'
+              - '!.github/pull_request_template.md'
+
+      - name: Resolve filter
+        id: result
+        run: |
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "code=${{ steps.filter.outputs.code }}" >> "$GITHUB_OUTPUT"
+          fi
+
   build:
+    name: Build & E2E
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -48,8 +83,19 @@ jobs:
       - name: Build
         run: cmake --build sim/build-web-480 -j 4
 
-      - name: Smoke test
+      - name: Node smoke test
         run: node sim/harness/web_smoke.js sim/build-web-480/web/brew_web.js
+
+      - name: Install Playwright (Chromium)
+        run: |
+          mkdir -p /tmp/pw
+          npm --prefix /tmp/pw install --no-save playwright
+          /tmp/pw/node_modules/.bin/playwright install --with-deps chromium
+
+      - name: Browser E2E test
+        env:
+          NODE_PATH: /tmp/pw/node_modules
+        run: node sim/harness/web_e2e.js sim/build-web-480/web
 
       - name: Collect the page
         run: |
@@ -60,6 +106,26 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site
+
+  web-gate:
+    name: Web Gate
+    needs: [changes, build]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify web harness checks
+        run: |
+          for result in \
+            "changes:${{ needs.changes.result }}" \
+            "build:${{ needs.build.result }}"; do
+            name="${result%%:*}"
+            status="${result#*:}"
+            echo "  $name -> $status"
+            if [ "$status" != "success" ] && [ "$status" != "skipped" ]; then
+              echo "::error::Required job '$name' ended with status '$status'"
+              exit 1
+            fi
+          done
 
   deploy:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
