@@ -1,0 +1,131 @@
+# Host CI: architecture rules, integration & benchmark tests, and visual contact sheets.
+# Hardware-only (hardware/) and docs-only (docs/, *.md) PRs skip code builds while still
+# passing the final `PR Gate` check for branch protection.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    name: Detect changes
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.result.outputs.code }}
+    steps:
+      - uses: actions/checkout@v4
+        if: github.event_name == 'pull_request'
+
+      - uses: dorny/paths-filter@v3
+        id: filter
+        if: github.event_name == 'pull_request'
+        with:
+          filters: |
+            code:
+              - '**'
+              - '!docs/**'
+              - '!hardware/**'
+              - '!**.md'
+              - '!.github/pull_request_template.md'
+
+      - name: Resolve filter
+        id: result
+        run: |
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "code=${{ steps.filter.outputs.code }}" >> "$GITHUB_OUTPUT"
+          fi
+
+  rules:
+    name: Architecture rules
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Check layering and wire-format rules
+        run: python tools/check_rules.py
+
+  host:
+    name: Host integration & bench
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install build & image dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build fonts-dejavu-core
+          python -m pip install --upgrade pillow
+
+      - name: Configure host sim
+        run: cmake -S sim -B sim/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBREW_DISP_SIZE=480
+
+      - name: Build host sim and tests
+        run: cmake --build sim/build -j 4
+
+      - name: Run ctest (brew_tests, harness_check, bench_check)
+        run: ctest --test-dir sim/build --output-on-failure
+
+      - name: Render round & square contact sheets
+        run: |
+          mkdir -p sim/out-round sim/out-square sim/contact-sheets
+          ./sim/build/brew_sim sim/out-round round
+          python sim/to_png.py sim/out-round
+          cp sim/out-round/contact_sheet.png sim/contact-sheets/contact_sheet_round.png
+          ./sim/build/brew_sim sim/out-square square
+          python sim/to_png.py sim/out-square
+          cp sim/out-square/contact_sheet.png sim/contact-sheets/contact_sheet_square.png
+
+      - name: Upload contact sheets
+        uses: actions/upload-artifact@v4
+        with:
+          name: contact-sheets
+          path: sim/contact-sheets/*.png
+          retention-days: 14
+
+  pr-gate:
+    name: PR Gate
+    needs: [changes, rules, host]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify required checks
+        run: |
+          for result in \
+            "changes:${{ needs.changes.result }}" \
+            "rules:${{ needs.rules.result }}" \
+            "host:${{ needs.host.result }}"; do
+            name="${result%%:*}"
+            status="${result#*:}"
+            echo "  $name -> $status"
+            if [ "$status" != "success" ] && [ "$status" != "skipped" ]; then
+              echo "::error::Required job '$name' ended with status '$status'"
+              exit 1
+            fi
+          done
+          if [ "${{ needs.changes.outputs.code }}" != "true" ]; then
+            echo "Docs/hardware-only PR: code checks skipped."
+          fi
