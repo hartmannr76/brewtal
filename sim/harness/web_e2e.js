@@ -1,6 +1,10 @@
 /* Browser E2E smoke test for the web harness:
  *   NODE_PATH=/tmp/pw/node_modules node sim/harness/web_e2e.js sim/build-web-480/web
  *
+ * Optional env vars:
+ *   HEADED=1            show the Chromium window in slow motion
+ *   TRACE_PATH=<file>   save a Playwright trace zip if the test fails (or with TRACE_ALWAYS=1)
+ *
  * Serves the built web/ directory locally, opens index.html in headless Chromium,
  * checks zero console/page errors, verifies the canvas renders, exercises a knob
  * turn + press through the real UI -> WASM -> Controller -> DOM telemetry loop,
@@ -41,17 +45,27 @@ function startServer(root) {
 
 (async () => {
   const dir = path.resolve(process.argv[2] || 'sim/build-web-480/web');
+  const headed = !!process.env.HEADED;
+  const tracePath = process.env.TRACE_PATH ? path.resolve(process.env.TRACE_PATH) : '';
+  const traceAlways = !!process.env.TRACE_ALWAYS;
+
   const { server, port } = await startServer(dir);
-  const browser = await chromium.launch();
+  const browser = await chromium.launch({ headless: !headed, slowMo: headed ? 350 : 0 });
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  if (tracePath) {
+    await context.tracing.start({ screenshots: true, snapshots: true, sources: false });
+  }
+
   const errors = [];
   let fails = 0;
+  let threw = false;
   const check = (ok, what) => {
     console.log(`  [${ok ? 'ok' : 'FAIL'}] ${what}`);
     if (!ok) fails++;
   };
 
   try {
-    const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    const page = await context.newPage();
     page.on('pageerror', (err) => errors.push(`pageerror: ${err.message}`));
     page.on('console', (msg) => {
       if (msg.type() === 'error') errors.push(`console.error: ${msg.text()}`);
@@ -107,7 +121,19 @@ function startServer(root) {
     check((await canvasLit()) > 0, 'switched back to round layout');
 
     check(errors.length === 0, errors.length === 0 ? 'zero console/page errors' : `errors: ${errors.join('; ')}`);
+  } catch (err) {
+    threw = true;
+    throw err;
   } finally {
+    if (tracePath) {
+      if (fails > 0 || threw || traceAlways) {
+        fs.mkdirSync(path.dirname(tracePath), { recursive: true });
+        await context.tracing.stop({ path: tracePath });
+        console.log(`Saved Playwright trace: ${tracePath}`);
+      } else {
+        await context.tracing.stop();
+      }
+    }
     await browser.close();
     server.close();
   }

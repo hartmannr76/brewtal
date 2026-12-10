@@ -93,9 +93,45 @@ jobs:
           /tmp/pw/node_modules/.bin/playwright install --with-deps chromium
 
       - name: Browser E2E test
+        id: e2e
         env:
           NODE_PATH: /tmp/pw/node_modules
+          TRACE_PATH: sim/build-web-480/trace.zip
         run: node sim/harness/web_e2e.js sim/build-web-480/web
+
+      - name: Authenticate to GCP (failed trace upload)
+        if: failure() && steps.e2e.outcome == 'failure' && vars.GCS_CI_BUCKET != '' && secrets.GCP_CI_SA_KEY != ''
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_CI_SA_KEY }}
+
+      - name: Upload failed trace to GCS
+        if: failure() && steps.e2e.outcome == 'failure' && vars.GCS_CI_BUCKET != '' && secrets.GCP_CI_SA_KEY != ''
+        uses: google-github-actions/upload-cloud-storage@v2
+        with:
+          path: sim/build-web-480/trace.zip
+          destination: ${{ vars.GCS_CI_BUCKET }}/traces/run-${{ github.run_id }}
+          parent: false
+
+      - name: Link failed Playwright trace
+        if: failure() && steps.e2e.outcome == 'failure' && vars.GCS_CI_BUCKET != '' && secrets.GCP_CI_SA_KEY != ''
+        run: |
+          TRACE_URL="https://storage.googleapis.com/${{ vars.GCS_CI_BUCKET }}/traces/run-${{ github.run_id }}/trace.zip"
+          VIEW_URL="https://trace.playwright.dev/?trace=${TRACE_URL}"
+          echo "Playwright trace: ${VIEW_URL}"
+          {
+            echo "### Playwright E2E failed"
+            echo "[Open trace in Playwright Trace Viewer](${VIEW_URL})"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload failed trace artifact (fallback)
+        if: failure() && steps.e2e.outcome == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-trace
+          path: sim/build-web-480/trace.zip
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Collect the page
         run: |
