@@ -112,6 +112,7 @@ jobs:
           path: sim/build-web-480/trace.zip
           destination: ${{ vars.GCS_CI_BUCKET }}/traces/run-${{ github.run_id }}
           parent: false
+          process_gcloudignore: false
 
       - name: Link failed Playwright trace
         if: failure() && steps.e2e.outcome == 'failure' && vars.GCS_CI_BUCKET != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)

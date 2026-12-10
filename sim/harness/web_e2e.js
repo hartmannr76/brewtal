@@ -121,7 +121,6 @@ function startServer(root) {
     check((await canvasLit()) > 0, 'switched back to round layout');
 
     check(errors.length === 0, errors.length === 0 ? 'zero console/page errors' : `errors: ${errors.join('; ')}`);
-    check(false, 'TEMP: verify GCS failed-trace upload and trace.playwright.dev link');
   } catch (err) {
     threw = true;
     throw err;
