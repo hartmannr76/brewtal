@@ -33,11 +33,16 @@ jobs:
         with:
           filters: |
             code:
-              - '**'
-              - '!docs/**'
-              - '!hardware/**'
-              - '!**.md'
-              - '!.github/pull_request_template.md'
+              - 'lib/**'
+              - 'boards/**'
+              - 'config/**'
+              - 'proto/**'
+              - 'sim/**'
+              - 'test/**'
+              - 'tools/**'
+              - 'bench/**'
+              - 'platformio.ini'
+              - '.github/workflows/**'
 
       - name: Resolve filter
         id: result
