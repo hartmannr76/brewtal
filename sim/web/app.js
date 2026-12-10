@@ -240,6 +240,24 @@ createBrewDial().then((M) => {
   }
   segment('speed', 'speed', (v) => api.speed(+v));
 
+  /* ------------------------------------------------------------ console tabs */
+  const setTab = (tab) => {
+    const panels = document.querySelectorAll('.tab-panel');
+    if (![...panels].some((p) => p.dataset.panel === tab)) tab = 'live';
+    document.querySelectorAll('#console-tabs button').forEach((b) => {
+      const on = b.dataset.tab === tab;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    panels.forEach((p) => { p.hidden = p.dataset.panel !== tab; });
+    requestAnimationFrame(syncAllThumbs);
+    try { localStorage.setItem('brewdial.tab', tab); } catch (_) { /* ignore */ }
+  };
+  segment('console-tabs', 'tab', setTab);
+  let savedTab = null;
+  try { savedTab = localStorage.getItem('brewdial.tab'); } catch (_) { /* ignore */ }
+  setTab(qs.get('tab') || savedTab || 'live');
+
   /* ------------------------------------------------------------ device: round dial or square panel */
   const HINTS = {
     round: 'Drag the ring or scroll to turn · click the glass to touch · ← → Space',
@@ -356,6 +374,37 @@ createBrewDial().then((M) => {
   segment('topology', 'split', (v) => { api.split(+v); $('link-opts').classList.toggle('off', v === '0'); });
   $('link-opts').classList.add('off');
   ['unplug', 'drop', 'corrupt'].forEach((id) => { $(id).onchange = pushLink; });
+
+  /* ------------------------------------------------------------ quick scenarios */
+  const pickSeg = (id, attr, val) => {
+    const g = $(id);
+    g.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset[attr] === String(val)));
+    syncThumb(g);
+  };
+  $('sc-overshoot').onclick = () => {
+    $('physics').checked = true; api.physics(1);
+    pickSeg('fault', 'f', 0); api.fault(0);
+    api.beer(toC(74));
+    pickSeg('speed', 'speed', 60); api.speed(60);
+  };
+  $('sc-unplugged').onclick = () => {
+    pickSeg('fault', 'f', 1); api.fault(1);
+  };
+  $('sc-lossy').onclick = () => {
+    setTab('link');
+    pickSeg('topology', 'split', 1); api.split(1);
+    $('link-opts').classList.remove('off');
+    $('unplug').checked = false;
+    $('drop').value = 5;
+    $('corrupt').value = 1;
+    pushLink();
+  };
+  $('sc-wifi').onclick = () => {
+    setTab('wifi');
+    api.wifiForget();
+    $('wifi-phone').checked = true; api.wifiPhone(1);
+    $('wifi-router').checked = true; api.wifiRouter(1);
+  };
 
   /* ------------------------------------------------------------ status panels */
   const ACT = ['idle', 'cooling', 'heating'];

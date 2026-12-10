@@ -24,15 +24,21 @@
     <span class="clock-label">Sim time</span>
     <span id="simclock">00:00:00</span>
   </div>
-  <div class="seg" id="speed" role="group" aria-label="Simulation speed">
-    <button data-speed="0" title="Pause the controller and beer (UI keeps running)" aria-label="Pause">
-      <svg viewBox="0 0 12 12" width="10" height="10"><rect x="2" y="1.5" width="2.6" height="9" rx="1"/><rect x="7.4" y="1.5" width="2.6" height="9" rx="1"/></svg>
-    </button>
-    <button data-speed="1" class="on">1×</button>
-    <button data-speed="10">10×</button>
-    <button data-speed="60">60×</button>
-    <button data-speed="600">600×</button>
-    <button data-speed="3600">3600×</button>
+  <div class="bar-right">
+    <div class="seg" id="speed" role="group" aria-label="Simulation speed">
+      <button data-speed="0" title="Pause the controller and beer (UI keeps running)" aria-label="Pause">
+        <svg viewBox="0 0 12 12" width="10" height="10"><rect x="2" y="1.5" width="2.6" height="9" rx="1"/><rect x="7.4" y="1.5" width="2.6" height="9" rx="1"/></svg>
+      </button>
+      <button data-speed="1" class="on">1×</button>
+      <button data-speed="10">10×</button>
+      <button data-speed="60">60×</button>
+      <button data-speed="600">600×</button>
+      <button data-speed="3600">3600×</button>
+    </div>
+    <div class="bar-actions" role="group" aria-label="Device power">
+      <button id="reboot" class="bar-btn" title="Reboot controller (keeps NVS settings, drops RAM history)">Reboot</button>
+      <button id="factory" class="bar-btn danger" title="Erase saved settings on both boards and reboot">Reset</button>
+    </div>
   </div>
 </header>
 
@@ -74,25 +80,27 @@
       <button class="disc" data-key="1" title="Down (↓): hold to repeat" aria-label="Down">
         <svg viewBox="0 0 24 24" width="20" height="20"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
       </button>
-      <button class="press" data-key="2" title="Select (Space / Enter). Name to be decided">Select</button>
+      <button class="press" data-key="2" title="Select (Space / Enter)">Select</button>
       <button class="disc" data-key="0" title="Up (↑): hold to repeat" aria-label="Up">
         <svg viewBox="0 0 24 24" width="20" height="20"><path d="M6 15l6-6 6 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
       </button>
     </div>
-    <div class="deck deck-small">
-      <div class="seg" id="device-kind" role="group" aria-label="Device">
-        <button data-kind="round" class="on">Round · knob ring</button>
-        <button data-kind="square">Square · buttons</button>
+
+    <div class="deck deck-round deck-nudges">
+      <button id="ccw5" class="chip">−5</button>
+      <button id="bounce" class="chip" title="One raw encoder count (half a detent): should do nothing">½ detent</button>
+      <button id="cw5" class="chip">+5</button>
+    </div>
+
+    <div class="stage-meta">
+      <div class="seg" id="device-kind" role="group" aria-label="Device enclosure">
+        <button data-kind="round" class="on">Round · knob</button>
+        <button data-kind="square">Square · keys</button>
       </div>
       <div class="seg" id="graph-style" role="group" aria-label="Graph style">
         <button data-style="hairline" class="on">Hairline</button>
         <button data-style="mist">Mist</button>
       </div>
-      <span class="deck-round">
-        <button id="ccw5" class="chip">−5</button>
-        <button id="bounce" class="chip" title="One raw encoder count (half a detent): should do nothing">½ detent</button>
-        <button id="cw5" class="chip">+5</button>
-      </span>
     </div>
     <p class="hint" id="hint"></p>
   </section>
@@ -100,25 +108,24 @@
   <!-- ---------------------------------------------------------------- console -->
   <section class="console">
 
+    <!-- Always visible: merged live telemetry + outputs -->
     <article class="card wide telemetry" id="c-state">
-      <div class="tele">
-        <span class="tele-label">Probe</span>
-        <span class="tele-num"><b id="s-temp">–</b><i>°F</i></span>
+      <div class="tele-row">
+        <div class="tele">
+          <span class="tele-label">Probe</span>
+          <span class="tele-num"><b id="s-temp">–</b><i>°F</i></span>
+        </div>
+        <div class="tele">
+          <span class="tele-label">Target</span>
+          <span class="tele-num"><b id="s-sp">–</b><i>°F</i></span>
+        </div>
+        <div class="tele tele-doing">
+          <span class="tele-label">Doing</span>
+          <span class="pill" id="s-action">–</span>
+        </div>
       </div>
-      <div class="tele">
-        <span class="tele-label">Target</span>
-        <span class="tele-num"><b id="s-sp">–</b><i>°F</i></span>
-      </div>
-      <div class="tele tele-doing">
-        <span class="tele-label">Doing</span>
-        <span class="pill" id="s-action">–</span>
-      </div>
-      <div class="tele-extra" id="s-extra">–</div>
-    </article>
 
-    <article class="card wide" id="c-relays">
-      <header class="card-h"><h2>Outputs</h2><span class="card-sub">relays, and the power the elements actually deliver</span></header>
-      <div class="relays">
+      <div class="relays tele-relays">
         <div class="relay heat" id="r-heat">
           <div class="lens"><i></i></div>
           <div class="relay-body">
@@ -136,141 +143,184 @@
           </div>
         </div>
       </div>
+
+      <div class="tele-extra" id="s-extra">–</div>
     </article>
 
+    <!-- Always visible: history chart -->
     <article class="card wide" id="c-chart">
       <header class="card-h"><h2>History</h2><span class="card-sub" id="chart-span"></span>
         <button id="chart-clear" class="link">Clear</button></header>
-      <canvas id="chart" height="200"></canvas>
+      <canvas id="chart" height="180"></canvas>
       <div class="legend">
         <span class="k beer">Beer</span><span class="k probe">Probe reading</span>
         <span class="k sp">Target</span><span class="k heat">Heating</span><span class="k cool">Cooling</span>
       </div>
     </article>
 
-    <article class="card" id="c-plant">
-      <header class="card-h"><h2>Fermenter</h2><span class="card-sub">the physical rig</span></header>
-      <div class="field"><label for="plant-preset">Setup</label>
-        <select id="plant-preset">
-          <option value="jacket" selected>5 gal · neoprene jacket · heat wrap + glycol coil</option>
-          <option value="freezer">5 gal · chest freezer chamber + heat pad</option>
-          <option value="bare">5 gal · bare stainless · heat wrap + glycol coil</option>
-          <option value="fast">Fast demo (old model, ~4 °F/min)</option>
-          <option value="custom">Custom</option>
-        </select></div>
-      <div class="grid2">
-        <div class="field"><label for="vol">Batch <u>gal</u></label><input type="number" id="vol" step="0.5" min="0.5" value="5"></div>
-        <div class="field"><label for="room">Room / chamber <u>°F</u></label><input type="number" id="room" step="1" value="68"></div>
-        <div class="field"><label for="insul">Insulation</label>
-          <select id="insul">
-            <option value="bare">Bare stainless</option>
-            <option value="neoprene" selected>Neoprene jacket</option>
-            <option value="foam">Thick foam jacket</option>
-            <option value="freezer">Inside a chest freezer</option>
-            <option value="custom">Custom</option>
-          </select></div>
-        <div class="field"><label for="loss">Heat loss <u>W/°C</u></label><input type="number" id="loss" step="0.1" min="0" value="1.8"></div>
-        <div class="field"><label for="heatw">Heater <u>W</u></label><input type="number" id="heatw" step="5" min="0" value="50"></div>
-        <div class="field"><label for="heatlag">Heater lag <u>min</u></label><input type="number" id="heatlag" step="0.5" min="0" value="0"></div>
-        <div class="field"><label for="coolw">Cooling into beer <u>W</u></label><input type="number" id="coolw" step="10" min="0" value="150"></div>
-        <div class="field"><label for="coollag">Cooling lag <u>min</u></label><input type="number" id="coollag" step="0.5" min="0" value="0"></div>
-        <div class="field"><label for="yeast">Yeast heat <u>W</u></label><input type="number" id="yeast" step="1" value="0"></div>
+    <!-- Workspace tabs -->
+    <div class="tab-bar">
+      <div class="seg seg-fill" id="console-tabs" role="tablist" aria-label="Bench sections">
+        <button role="tab" aria-selected="true" data-tab="live" class="on">Live</button>
+        <button role="tab" aria-selected="false" data-tab="rig">Rig &amp; Control</button>
+        <button role="tab" aria-selected="false" data-tab="link">Link</button>
+        <button role="tab" aria-selected="false" data-tab="wifi">WiFi</button>
       </div>
-      <p class="readout" id="plant-explain"></p>
-      <p class="note">Lag is how long an element keeps warming or chilling after its relay switches: a heat wrap's own mass, glycol left in the coil. Active ale fermentation gives about 10–20 W per 5 gal at its peak. Changes apply immediately.</p>
-    </article>
+    </div>
 
-    <article class="card" id="c-beer">
-      <header class="card-h"><h2>Beer &amp; probe</h2></header>
-      <div class="field">
-        <label for="beer">Beer <b id="beer-v">–</b></label>
-        <input type="range" id="beer" min="25" max="90" step="0.1">
-      </div>
-      <label class="switch-row"><input type="checkbox" class="switch" id="physics" checked> Physics: heating and cooling move the beer</label>
-      <div class="field">
-        <label>Probe fault</label>
-        <div class="seg seg-fill" id="fault">
-          <button data-f="0" class="on">None</button>
-          <button data-f="1">Unplugged</button>
-          <button data-f="2">Stuck</button>
-          <button data-f="3">Noisy</button>
+    <!-- Tab 1: Live (Beer & probe + Events side by side) -->
+    <div class="tab-panel" role="tabpanel" data-panel="live">
+      <article class="card" id="c-beer">
+        <header class="card-h"><h2>Beer &amp; probe</h2></header>
+        <div class="field">
+          <label for="beer">Beer <b id="beer-v">–</b></label>
+          <input type="range" id="beer" min="25" max="90" step="0.1">
         </div>
-      </div>
-      <div class="grid2">
-        <div class="field"><label for="noise">Noise σ <u>°F</u></label><input type="number" id="noise" step="0.1" min="0" value="0.5"></div>
-        <div class="field"><label for="offset">Calibration offset <u>°F</u></label><input type="number" id="offset" step="0.1" value="0"></div>
-      </div>
-    </article>
-
-    <article class="card" id="c-setup">
-      <header class="card-h"><h2>Controller</h2><span class="card-sub">control law and relay protection</span></header>
-      <div class="seg seg-fill presets">
-        <button id="preset-recommended">Recommended</button>
-        <button id="preset-original">Original ±0.3 deadband</button>
-      </div>
-      <div class="grid2">
-        <div class="field"><label for="law">Control law</label>
-          <select id="law"><option value="1" selected>Differential: run to target</option><option value="0">Deadband: stop at band</option></select></div>
-        <div class="field"><label for="histms">History every <u>ms</u></label><input type="number" id="histms" min="100" max="3600000" step="100" value="200"></div>
-        <div class="field"><label for="hdiff">Heat differential <u>°F</u></label><input type="number" id="hdiff" step="0.1" min="0" value="0.5"></div>
-        <div class="field"><label for="cdiff">Cool differential <u>°F</u></label><input type="number" id="cdiff" step="0.1" min="0" value="0.5"></div>
-        <div class="field"><label for="hon">Heat min on <u>min</u></label><input type="number" id="hon" step="0.5" min="0" value="0"></div>
-        <div class="field"><label for="hoff">Heat restart delay <u>min</u></label><input type="number" id="hoff" step="0.5" min="0" value="3"></div>
-        <div class="field"><label for="con">Cool min on <u>min</u></label><input type="number" id="con" step="0.5" min="0" value="0"></div>
-        <div class="field"><label for="coff">Cool restart delay <u>min</u></label><input type="number" id="coff" step="0.5" min="0" value="3"></div>
-        <div class="field"><label for="change">Heat ↔ cool gap <u>min</u></label><input type="number" id="change" step="0.5" min="0" value="0"></div>
-      </div>
-      <p class="note">Differential: heating starts at target − heat differential and runs until it reaches the target; cooling likewise. Restart delay: once a relay switches off it can't switch back on for that long. Nothing waits at power-up.</p>
-      <div class="actions">
-        <button id="apply" class="btn primary">Apply &amp; reboot</button>
-        <button id="reboot" class="btn">Reboot</button>
-        <button id="factory" class="btn danger">Factory reset</button>
-      </div>
-      <p class="note">Rebooting keeps settings (like NVS) and drops RAM history.</p>
-    </article>
-
-    <article class="card" id="c-link">
-      <header class="card-h"><h2>Display ↔ controller</h2></header>
-      <div class="seg seg-fill" id="topology">
-        <button data-split="0" class="on">Same board</button>
-        <button data-split="1">Two boards, cable</button>
-      </div>
-      <div id="link-opts">
-        <label class="switch-row"><input type="checkbox" class="switch" id="unplug"> Cable unplugged</label>
-        <div class="grid2">
-          <div class="field"><label for="drop">Byte loss <u>%</u></label><input type="number" id="drop" min="0" max="100" step="0.5" value="0"></div>
-          <div class="field"><label for="corrupt">Bit errors <u>%</u></label><input type="number" id="corrupt" min="0" max="100" step="0.5" value="0"></div>
-        </div>
-      </div>
-      <p class="readout" id="link-stats">–</p>
-    </article>
-
-    <article class="card wide" id="c-wifi">
-      <header class="card-h"><h2>WiFi setup</h2><span class="card-sub">the display's WiFi, on a fake radio and neighbourhood</span></header>
-      <div class="wifi">
-        <div class="wifi-side">
-          <p class="readout" id="wifi-state">–</p>
-          <label class="switch-row"><input type="checkbox" class="switch" id="wifi-phone"> Phone on the setup network <span class="wifi-why">(like scanning the dial's code)</span></label>
-          <label class="switch-row"><input type="checkbox" class="switch" id="wifi-router" checked> Home router on</label>
-          <p class="note">Any password connects except <code>wrong</code>, or one shorter than 8 characters.</p>
-          <p class="note">The dial runs setup itself: WiFi in its menu opens it, a press skips it.</p>
-          <div class="actions">
-            <button id="wifi-forget" class="btn danger">Forget WiFi (first start)</button>
+        <label class="switch-row"><input type="checkbox" class="switch" id="physics" checked> Physics: heating and cooling move the beer</label>
+        <div class="field">
+          <label>Probe fault</label>
+          <div class="seg seg-fill" id="fault">
+            <button data-f="0" class="on">None</button>
+            <button data-f="1">Unplugged</button>
+            <button data-f="2">Stuck</button>
+            <button data-f="3">Noisy</button>
           </div>
         </div>
-        <div class="wifi-phone">
-          <iframe id="wifi-page" title="The device's setup page" hidden></iframe>
-          <div class="wifi-off" id="wifi-off"></div>
+        <div class="grid2">
+          <div class="field"><label for="noise">Noise σ <u>°F</u></label><input type="number" id="noise" step="0.1" min="0" value="0.5"></div>
+          <div class="field"><label for="offset">Calibration offset <u>°F</u></label><input type="number" id="offset" step="0.1" value="0"></div>
         </div>
-      </div>
-    </article>
+        <div class="scenarios">
+          <span class="scenarios-label">Quick scenarios</span>
+          <div class="scenarios-row">
+            <button id="sc-overshoot" class="chip" title="Set beer to 74 °F at 60× speed to watch cooling">Hot overshoot</button>
+            <button id="sc-unplugged" class="chip" title="Simulate a disconnected temperature probe">Probe unplugged</button>
+            <button id="sc-lossy" class="chip" title="Switch to two-board mode with 5% byte loss & 1% bit errors">Lossy cable</button>
+            <button id="sc-wifi" class="chip" title="Forget WiFi and open the phone setup portal">First-boot WiFi</button>
+          </div>
+        </div>
+      </article>
 
-    <article class="card wide" id="c-log">
-      <header class="card-h"><h2>Events</h2>
-        <label class="switch-row inline"><input type="checkbox" class="switch" id="log-actions" checked> Relay changes</label>
-        <button id="log-clear" class="link">Clear</button></header>
-      <ol id="log" aria-live="polite"></ol>
-    </article>
+      <article class="card" id="c-log">
+        <header class="card-h"><h2>Events</h2>
+          <label class="switch-row inline"><input type="checkbox" class="switch" id="log-actions" checked> Relays</label>
+          <button id="log-clear" class="link">Clear</button></header>
+        <ol id="log" aria-live="polite"></ol>
+      </article>
+    </div>
+
+    <!-- Tab 2: Rig & Control (presets up front, deep tuning collapsible) -->
+    <div class="tab-panel" role="tabpanel" data-panel="rig" hidden>
+      <article class="card" id="c-plant">
+        <header class="card-h"><h2>Fermenter</h2><span class="card-sub">the physical rig</span></header>
+        <div class="field"><label for="plant-preset">Setup</label>
+          <select id="plant-preset">
+            <option value="jacket" selected>5 gal · neoprene jacket · heat wrap + glycol coil</option>
+            <option value="freezer">5 gal · chest freezer chamber + heat pad</option>
+            <option value="bare">5 gal · bare stainless · heat wrap + glycol coil</option>
+            <option value="fast">Fast demo (old model, ~4 °F/min)</option>
+            <option value="custom">Custom</option>
+          </select></div>
+        <p class="readout" id="plant-explain"></p>
+        <details class="tune">
+          <summary>Customize rig parameters</summary>
+          <div class="tune-body">
+            <div class="grid2">
+              <div class="field"><label for="vol">Batch <u>gal</u></label><input type="number" id="vol" step="0.5" min="0.5" value="5"></div>
+              <div class="field"><label for="room">Room / chamber <u>°F</u></label><input type="number" id="room" step="1" value="68"></div>
+              <div class="field"><label for="insul">Insulation</label>
+                <select id="insul">
+                  <option value="bare">Bare stainless</option>
+                  <option value="neoprene" selected>Neoprene jacket</option>
+                  <option value="foam">Thick foam jacket</option>
+                  <option value="freezer">Inside a chest freezer</option>
+                  <option value="custom">Custom</option>
+                </select></div>
+              <div class="field"><label for="loss">Heat loss <u>W/°C</u></label><input type="number" id="loss" step="0.1" min="0" value="1.8"></div>
+              <div class="field"><label for="heatw">Heater <u>W</u></label><input type="number" id="heatw" step="5" min="0" value="50"></div>
+              <div class="field"><label for="heatlag">Heater lag <u>min</u></label><input type="number" id="heatlag" step="0.5" min="0" value="0"></div>
+              <div class="field"><label for="coolw">Cooling into beer <u>W</u></label><input type="number" id="coolw" step="10" min="0" value="150"></div>
+              <div class="field"><label for="coollag">Cooling lag <u>min</u></label><input type="number" id="coollag" step="0.5" min="0" value="0"></div>
+              <div class="field"><label for="yeast">Yeast heat <u>W</u></label><input type="number" id="yeast" step="1" value="0"></div>
+            </div>
+            <p class="note">Lag is how long an element keeps warming or chilling after its relay switches. Active ale fermentation gives ~10–20 W per 5 gal at peak. Changes apply immediately.</p>
+          </div>
+        </details>
+      </article>
+
+      <article class="card" id="c-setup">
+        <header class="card-h"><h2>Controller</h2><span class="card-sub">control law &amp; protection</span></header>
+        <div class="seg seg-fill presets">
+          <button id="preset-recommended">Recommended</button>
+          <button id="preset-original">Original ±0.3 deadband</button>
+        </div>
+        <p class="note">Differential: heating starts at target − heat differential and runs to target; cooling likewise. Restart delay holds a relay off after it stops.</p>
+        <details class="tune">
+          <summary>Customize control timings</summary>
+          <div class="tune-body">
+            <div class="grid2">
+              <div class="field"><label for="law">Control law</label>
+                <select id="law"><option value="1" selected>Differential: run to target</option><option value="0">Deadband: stop at band</option></select></div>
+              <div class="field"><label for="histms">History every <u>ms</u></label><input type="number" id="histms" min="100" max="3600000" step="100" value="200"></div>
+              <div class="field"><label for="hdiff">Heat differential <u>°F</u></label><input type="number" id="hdiff" step="0.1" min="0" value="0.5"></div>
+              <div class="field"><label for="cdiff">Cool differential <u>°F</u></label><input type="number" id="cdiff" step="0.1" min="0" value="0.5"></div>
+              <div class="field"><label for="hon">Heat min on <u>min</u></label><input type="number" id="hon" step="0.5" min="0" value="0"></div>
+              <div class="field"><label for="hoff">Heat restart delay <u>min</u></label><input type="number" id="hoff" step="0.5" min="0" value="3"></div>
+              <div class="field"><label for="con">Cool min on <u>min</u></label><input type="number" id="con" step="0.5" min="0" value="0"></div>
+              <div class="field"><label for="coff">Cool restart delay <u>min</u></label><input type="number" id="coff" step="0.5" min="0" value="3"></div>
+              <div class="field"><label for="change">Heat ↔ cool gap <u>min</u></label><input type="number" id="change" step="0.5" min="0" value="0"></div>
+            </div>
+          </div>
+        </details>
+        <div class="actions">
+          <button id="apply" class="btn primary">Apply &amp; reboot</button>
+        </div>
+        <p class="note">Applying reboots the controller (keeps NVS settings, drops RAM history).</p>
+      </article>
+    </div>
+
+    <!-- Tab 3: Link (Display <-> controller topology & fault injection) -->
+    <div class="tab-panel" role="tabpanel" data-panel="link" hidden>
+      <article class="card wide" id="c-link">
+        <header class="card-h"><h2>Display ↔ controller</h2><span class="card-sub">single board LocalBus or split UART cable</span></header>
+        <div class="seg seg-fill" id="topology">
+          <button data-split="0" class="on">Same board</button>
+          <button data-split="1">Two boards, cable</button>
+        </div>
+        <div id="link-opts">
+          <label class="switch-row"><input type="checkbox" class="switch" id="unplug"> Cable unplugged</label>
+          <div class="grid2">
+            <div class="field"><label for="drop">Byte loss <u>%</u></label><input type="number" id="drop" min="0" max="100" step="0.5" value="0"></div>
+            <div class="field"><label for="corrupt">Bit errors <u>%</u></label><input type="number" id="corrupt" min="0" max="100" step="0.5" value="0"></div>
+          </div>
+        </div>
+        <p class="readout" id="link-stats">–</p>
+      </article>
+    </div>
+
+    <!-- Tab 4: WiFi provisioning bench -->
+    <div class="tab-panel" role="tabpanel" data-panel="wifi" hidden>
+      <article class="card wide" id="c-wifi">
+        <header class="card-h"><h2>WiFi setup</h2><span class="card-sub">the display's WiFi, on a fake radio and neighbourhood</span></header>
+        <div class="wifi">
+          <div class="wifi-side">
+            <p class="readout" id="wifi-state">–</p>
+            <label class="switch-row"><input type="checkbox" class="switch" id="wifi-phone"> Phone on the setup network <span class="wifi-why">(like scanning the dial's code)</span></label>
+            <label class="switch-row"><input type="checkbox" class="switch" id="wifi-router" checked> Home router on</label>
+            <p class="note">Any password connects except <code>wrong</code>, or one shorter than 8 characters.</p>
+            <p class="note">The dial runs setup itself: WiFi in its menu opens it, a press skips it.</p>
+            <div class="actions">
+              <button id="wifi-forget" class="btn danger">Forget WiFi (first start)</button>
+            </div>
+          </div>
+          <div class="wifi-phone">
+            <iframe id="wifi-page" title="The device's setup page" hidden></iframe>
+            <div class="wifi-off" id="wifi-off"></div>
+          </div>
+        </div>
+      </article>
+    </div>
+
   </section>
 </main>
 
