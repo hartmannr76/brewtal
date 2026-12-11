@@ -1,0 +1,24 @@
+(version 1)
+# MAINS net class: 3 mm clearance to everything (net class setting). Only the relay contact
+# pins (13/14, 5 mm pitch, 3.0 mm pad gap by the part's own design) get a 2.9 mm pad-to-pad floor.
+(rule "mains_relay_contact_pins"
+  (condition "A.Type == 'Pad' && B.Type == 'Pad' && A.memberOfFootprint('K?') && B.memberOfFootprint('K?')")
+  (constraint clearance (min 2.9mm)))
+# Mains copper: 6 mm to any other net's copper, 3 mm to the outline and the slot, 1 mm to unplated holes.
+(rule "mains_to_lv"
+  (condition "A.NetClass == 'MAINS' && B.NetClass != 'MAINS' && B.NetName != ''")
+  (constraint clearance (min 6mm)))
+(rule "mains_board_edge"
+  (condition "A.NetClass == 'MAINS'")
+  (constraint edge_clearance (min 3mm)))
+(rule "mains_npth_hole"
+  (condition "(A.NetName == '/COOL_H' || A.NetName == '/HEAT_H' || A.NetName == '/L_IN' || A.NetName == '/L_PSU' || A.NetName == '/L_RELAY' || A.NetName == '/N' || A.NetName == '/PE') && B.Pad_Type == 'NPTH, mechanical'")
+  (constraint hole_clearance (min 1mm)))
+(rule "gnd_npth_hole"
+  (condition "A.NetName == 'GND' && B.Pad_Type == 'NPTH, mechanical'")
+  (constraint hole_clearance (min 0.5mm)))
+# GND through-hole pads are joined by tracks as well as the pours, so one thermal spoke is enough where
+# tracks crowd a header pin.
+(rule "gnd_tht_spokes"
+  (condition "A.NetName == 'GND' && A.Type == 'Pad'")
+  (constraint min_resolved_spokes (min 1)))
