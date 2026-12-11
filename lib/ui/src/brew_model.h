@@ -24,7 +24,7 @@
 extern "C" {
 #endif
 
-#define BREW_HIST_MAX  18000    /* history window in samples: 1 h at one every 200 ms */
+#define BREW_HIST_MAX  680      /* history window in samples: ~12 h at 64 s/sample (adaptive from 1 s) */
 #define BREW_T_MIN     30.0f    /* adjustable target range, F */
 #define BREW_T_MAX     80.0f
 #define BREW_COMMIT_MS 2800     /* an adjusted target commits itself after this long */
