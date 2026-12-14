@@ -218,8 +218,8 @@ int main()
         check(bd_turns_to("Settings") != -9999, "a tap in the middle opens the menu");
         const int row_h = static_cast<int>(std::lround(42.0 * n / 276.0));   // layout_round ROW_H
         const int s = bd_turns_to("Settings");
-        /* drag the wheel up until Settings is the row under the selected one */
-        const int y0 = n / 2 + row_h, y1 = y0 - (s - 1) * row_h;
+        /* drag the wheel up until Settings is selected (centred) */
+        const int y0 = n / 2 + row_h, y1 = y0 - s * row_h;
         for(int y = y0; ; y += (y1 < y0 ? -8 : 8)) {
             const bool last = (y1 < y0) ? y <= y1 : y >= y1;
             bd_touch(n / 2, last ? y1 : y, 1);
@@ -228,9 +228,9 @@ int main()
         }
         bd_touch(n / 2, y1, 0);
         run_ms(600);
-        check(bd_turns_to("Settings") == 1, "dragging scrolls the menu: Settings is the next row");
-        tap(n / 2, n / 2 + row_h);   // a tap on that row (not the selected one) opens it
-        check(bd_turns_to("Units") != -9999, "a tap on the Settings row opens Settings");
+        check(bd_turns_to("Settings") == 0, "dragging scrolls the menu: Settings is centred");
+        tap(n / 2, n / 2 - row_h);   // tapping a different row still activates the selected item (Settings)
+        check(bd_turns_to("Units") != -9999, "a single tap anywhere in the menu activates the selected item");
         for(int i = 0; i < 2; i++) {   // back to the dial with the knob: Previous, Previous
             const int d = bd_turns_to("Previous");
             if(d != -9999 && d != 0) bd_turn(d);
@@ -547,7 +547,7 @@ int main()
     run_ms(500);
     pick("Profile");
     pick("Schedule");
-    pick("From Brewfather");
+    pick("Brewfather");
     pick("#18");      // fetched for a preview
     run_ms(1500);
     pick("Replace steps and run");
