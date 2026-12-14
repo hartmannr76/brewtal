@@ -787,7 +787,7 @@ TEST(ui_model_brewfather_account_shows_a_qr_code)
     go(m, "Brewfather");
     brew_model_press(&m);
     CHECK(m.list == BREW_LIST_BF_ACCOUNT);
-    CHECK(row(m, 0) == "Account = connected" && row(m, 1) == "Check now" && row(m, 2) == "Previous");
+    CHECK(row(m, 0) == "Account = on" && row(m, 1) == "Check now" && row(m, 2) == "Previous");
     char note[64];
     brew_model_list_note(&m, note, sizeof(note));
     CHECK_EQ(std::string(note), std::string("Needs WiFi"));

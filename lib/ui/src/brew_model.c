@@ -252,10 +252,10 @@ static const char * bf_account_short(brew_bf_account_t a)
 {
     switch(a) {
         case BREW_BF_CHECKING:    return "checking";
-        case BREW_BF_CONNECTED:   return "connected";
-        case BREW_BF_REJECTED:    return "key refused";
+        case BREW_BF_CONNECTED:   return "on";
+        case BREW_BF_REJECTED:    return "bad key";
         case BREW_BF_UNREACHABLE: return "offline";
-        default:                  return "not set up";
+        default:                  return "off";
     }
 }
 
