@@ -400,7 +400,7 @@ static int build(const brew_model_t * m, brew_list_t l, brew_list_item_t * it)
                 if(s->profile == BREW_PROFILE_SCHEDULE && s->step == i) x->mark = BREW_MARK_ACTIVE;
             }
             if(s->nsteps < BREW_STEPS_MAX) add(it, &n, "Add step", BREW_IC_NONE, ACT_ADD_STEP, 0);
-            x = add(it, &n, "From Brewfather", BREW_IC_BEER, ACT_OPEN, BREW_LIST_BREWFATHER);   /* another source of steps */
+            x = add(it, &n, "Brewfather", BREW_IC_BEER, ACT_OPEN, BREW_LIST_BREWFATHER);
             if(m->bf_account == BREW_BF_NOT_SET_UP) snprintf(x->value, sizeof(x->value), "set up");
             else if(m->bf_nbatches > 0) snprintf(x->value, sizeof(x->value), "%d batch%s", m->bf_nbatches, m->bf_nbatches == 1 ? "" : "es");
             /* stopping it is Profile › Constant › Run constant */

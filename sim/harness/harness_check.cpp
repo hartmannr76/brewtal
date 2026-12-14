@@ -547,7 +547,7 @@ int main()
     run_ms(500);
     pick("Profile");
     pick("Schedule");
-    pick("From Brewfather");
+    pick("Brewfather");
     pick("#18");      // fetched for a preview
     run_ms(1500);
     pick("Replace steps and run");

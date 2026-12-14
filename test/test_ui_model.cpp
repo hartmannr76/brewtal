@@ -632,11 +632,11 @@ TEST(ui_model_profile_list_and_brewfather_import)
     brew_model_press(&m);
     CHECK(m.list == BREW_LIST_PROFILE && m.list_idx == 0);
 
-    /* Schedule › From Brewfather, not set up */
+    /* Schedule › Brewfather, not set up */
     go(m, "Schedule");
     brew_model_press(&m);
-    CHECK(row(m, 0) == "Add step" && row(m, 1) == "From Brewfather = set up" && row(m, 2) == "Previous");
-    go(m, "From Brewfather");
+    CHECK(row(m, 0) == "Add step" && row(m, 1) == "Brewfather = set up" && row(m, 2) == "Previous");
+    go(m, "Brewfather");
     brew_model_press(&m);
     CHECK(m.list == BREW_LIST_BREWFATHER);
     CHECK(std::string(brew_model_list_title(&m)) == "BREWFATHER");
@@ -655,7 +655,7 @@ TEST(ui_model_profile_list_and_brewfather_import)
     bf.batches[1] = "#19 Lager";
     bf.today_day = bf.today_step = -1;
     brew_model_set_brewfather(&m, &bf);
-    CHECK(row(m, 1) == "From Brewfather = 2 batches");
+    CHECK(row(m, 1) == "Brewfather = 2 batches");
     brew_model_press(&m);
     CHECK(row(m, 0) == "#18 Pale Ale" && row(m, 1) == "#19 Lager" && row(m, 2) == "Refresh");
     brew_model_list_note(&m, note, sizeof(note));
@@ -702,7 +702,7 @@ TEST(ui_model_profile_list_and_brewfather_import)
     brew_model_press(&m);
     go(m, "Schedule");
     brew_model_press(&m);
-    go(m, "From Brewfather");
+    go(m, "Brewfather");
     brew_model_press(&m);
     go(m, "#19 Lager");
     brew_model_press(&m);
@@ -731,7 +731,7 @@ TEST(ui_model_profile_list_and_brewfather_import)
     brew_model_press(&m);
     go(m, "Schedule");
     brew_model_press(&m);
-    go(m, "From Brewfather");
+    go(m, "Brewfather");
     brew_model_press(&m);
     brew_model_list_item(&m, 0, &it);
     CHECK(it.mark == BREW_MARK_NONE);
@@ -754,7 +754,7 @@ TEST(ui_model_profile_list_and_brewfather_import)
     brew_model_list_note(&m, note, sizeof(note));
     CHECK_EQ(std::string(note), std::string("Not logging: on another batch"));
 
-    /* the controller runs the imported steps: Schedule is back on its From Brewfather row */
+    /* the controller runs the imported steps: Schedule is back on its Brewfather row */
     brew_schedule_t s = {};
     s.profile = BREW_PROFILE_SCHEDULE;
     s.nsteps = 2;
@@ -763,7 +763,7 @@ TEST(ui_model_profile_list_and_brewfather_import)
     brew_model_set_schedule(&m, &s);
     go(m, "Previous");
     brew_model_press(&m);
-    CHECK(m.list == BREW_LIST_SCHEDULE && m.list_idx == 3);   // on From Brewfather, after 2 steps and Add step
+    CHECK(m.list == BREW_LIST_SCHEDULE && m.list_idx == 3);   // on Brewfather, after 2 steps and Add step
     brew_model_list_note(&m, note, sizeof(note));
     CHECK_EQ(std::string(note), std::string("Running \xC2\xB7 step 1 of 2"));
     CHECK_EQ(row(m, 4), std::string("Previous"));   // running: no Run row
@@ -841,7 +841,7 @@ TEST(ui_model_schedule_lists_editors_and_home_text)
     char note[64];
     brew_model_list_note(&m, note, sizeof(note));
     CHECK_EQ(std::string(note), std::string("No steps yet"));   // empty at first: nothing to run yet
-    CHECK(row(m, 0) == "Add step" && row(m, 2) == "Previous");   // Add step, From Brewfather, Previous
+    CHECK(row(m, 0) == "Add step" && row(m, 2) == "Previous");   // Add step, Brewfather, Previous
     brew_model_press(&m);                        // Add step: at today's Ferment target, 3 days
     CHECK(m.list == BREW_LIST_STEP && m.step_sel == 0);
     CHECK_EQ(c.last_step, 0);
@@ -863,7 +863,7 @@ TEST(ui_model_schedule_lists_editors_and_home_text)
     CHECK_EQ(std::string(note), std::string("2 steps \xC2\xB7 8 d"));
     CHECK_EQ(row(m, 0), std::string("1 \xC2\xB7 66.0\xC2\xB0" "F = 4 d"));
     CHECK_EQ(row(m, 1), std::string("2 \xC2\xB7 70.0\xC2\xB0" "F = ramp 1 d, 3 d"));
-    CHECK(row(m, 2) == "Add step" && row(m, 3) == "From Brewfather = set up" && row(m, 4) == "Run this schedule" &&
+    CHECK(row(m, 2) == "Add step" && row(m, 3) == "Brewfather = set up" && row(m, 4) == "Run this schedule" &&
           row(m, 5) == "Previous");
 
     /* edit step 2: 68 F, a 2-day ramp, a 5-day hold */
