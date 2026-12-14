@@ -112,7 +112,8 @@ static float norm_deg(float a)
 static void graph_timer_cb(lv_timer_t * t)
 {
     LV_UNUSED(t);
-    if(U.g.dirty && lv_tick_elaps(U.g.last_ms) >= KIT_GRAPH_REDRAW_MS) kit_graph_render(&U.g, M);
+    if(M->view == BREW_VIEW_HOME && !M->setting && U.g.dirty && lv_tick_elaps(U.g.last_ms) >= KIT_GRAPH_REDRAW_MS)
+        kit_graph_render(&U.g, M);
 }
 
 /* ------------------------------------------------------------------ */
@@ -281,7 +282,7 @@ static void refresh(bool animate)
         U.vs = vs;
         U.vs_valid = true;
     }
-    if(U.g.dirty) kit_graph_render(&U.g, M);
+    if(U.g.dirty && (U.g.npts == 0 || (M->view == BREW_VIEW_HOME && !M->setting))) kit_graph_render(&U.g, M);
 
     char t[24], s[48];
     const lv_color_t white = lv_color_white();

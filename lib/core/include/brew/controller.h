@@ -15,9 +15,9 @@ namespace brew {
 class Controller {
 public:
     struct Config {
-        uint32_t period_ms = 200;           // sensor -> law -> outputs -> publish
-        uint32_t history_period_ms = 200;   // one history sample (the mean reading) every N ms; the
-                                            // graph window is History::kCapacity samples (1 h)
+        uint32_t period_ms = 200;               // sensor -> law -> outputs -> publish
+        uint32_t history_period_ms = 1000;      // initial sample period; doubles up to history_max_period_ms
+        uint32_t history_max_period_ms = 64000; // cap for adaptive period (0 = fixed)
         float    setpoint_c[kModeCount] = { f_to_c(66.0f), f_to_c(34.0f) };   // defaults
         /* Settings the display can change (saved; these are the values until then). They're
          * applied to the law and the guard at begin(), so boards needn't keep them in step. */
@@ -103,6 +103,7 @@ private:
     History hist_;
     uint32_t last_eval_ = 0;
     uint32_t last_hist_ = 0;
+    uint32_t hist_period_ms_ = 1000;
     float hist_sum_ = 0.0f;     // valid readings since the last sample, averaged into it
     uint32_t hist_cnt_ = 0;
     int sync_i_ = -1;           // next history index to send in a sync, -1 = not syncing

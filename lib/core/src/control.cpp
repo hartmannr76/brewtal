@@ -73,6 +73,14 @@ void History::push(float c)
     buf_[n_++] = c;
 }
 
+void History::decimate()
+{
+    const int half = n_ / 2;
+    for(int i = 0; i < half; i++)
+        buf_[i] = 0.5f * (buf_[2 * i] + buf_[2 * i + 1]);
+    n_ = half;
+}
+
 void History::assign(const float * c, int n)
 {
     if(n > kCapacity) {

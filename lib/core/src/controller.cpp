@@ -113,6 +113,7 @@ void Controller::begin(uint32_t now)
     publishSettings(now);
     last_eval_ = now - cfg_.period_ms;   // evaluate on the first tick
     last_hist_ = now;
+    hist_period_ms_ = cfg_.history_period_ms;
     hist_sum_ = 0.0f;
     hist_cnt_ = 0;
     started_ = true;
@@ -340,24 +341,33 @@ void Controller::tick(uint32_t now)
     if(now - last_eval_ >= cfg_.period_ms) evaluate(now);
     if(now - last_settings_ >= kSettingsEveryMs) publishSettings(now);   /* lost ones are harmless */
 
-    const uint32_t hist_ms = cfg_.history_period_ms;
+    const uint32_t hist_ms = hist_period_ms_;
     if(hist_ms && now - last_hist_ >= hist_ms) {
         last_hist_ = now;
         if(hist_cnt_ > 0) {
             const float mean = hist_sum_ / static_cast<float>(hist_cnt_);
             hist_sum_ = 0.0f;
             hist_cnt_ = 0;
-            const bool dropped = hist_.size() == History::kCapacity;
-            hist_.push(mean);
-            if(syncing()) {
-                /* the sync sends it when it reaches the end; keep its cursor on the same sample */
-                if(dropped && sync_i_ > 0) sync_i_--;
+            const uint32_t max_ms = cfg_.history_max_period_ms;
+            if(hist_.size() == History::kCapacity && max_ms > hist_period_ms_ && hist_period_ms_ * 2u <= max_ms) {
+                hist_.decimate();
+                hist_period_ms_ *= 2u;
+                hist_.push(mean);
+                syncHistory();
             }
             else {
-                HistoryChunk h;
-                h.n = 1;
-                h.temps_c[0] = mean;
-                port_.publish(h);   // if the queue is full this one sample is lost; harmless
+                const bool dropped = hist_.size() == History::kCapacity;
+                hist_.push(mean);
+                if(syncing()) {
+                    /* the sync sends it when it reaches the end; keep its cursor on the same sample */
+                    if(dropped && sync_i_ > 0) sync_i_--;
+                }
+                else {
+                    HistoryChunk h;
+                    h.n = 1;
+                    h.temps_c[0] = mean;
+                    port_.publish(h);   // if the queue is full this one sample is lost; harmless
+                }
             }
         }
     }
@@ -554,7 +564,7 @@ void Controller::pumpSync()
     if(syncing()) {
         HistoryChunk h;
         h.reset = sync_reset_;
-        h.ms_per_sample = cfg_.history_period_ms;
+        h.ms_per_sample = hist_period_ms_;
         int i = sync_i_;
         while(i < hist_.size() && h.n < HistoryChunk::kMax) h.temps_c[h.n++] = hist_.at(i++);
         h.more = i < hist_.size();

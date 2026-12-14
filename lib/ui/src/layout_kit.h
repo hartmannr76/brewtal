@@ -192,8 +192,7 @@ void kit_wifi_update(kit_wifi_t * w, const brew_model_t * m);
 /* Drawn points are smoothed with a triangular window this many points either side, so the
  * probe's 0.1 F steps read as gentle slopes, not a staircase. The live point stays exact. */
 #define KIT_GRAPH_SMOOTH 6
-/* The y axis is fixed to the ring's scale, BREW_T_MIN..BREW_T_MAX (30..80 F): it never moves,
- * whatever the readings or the target do. Readings outside it ride the edge. */
+#define KIT_GRAPH_MIN_SPAN_F    6.0f
 #define KIT_GRAPH_FADE_HAIRLINE 0.50f
 #define KIT_GRAPH_FADE_MIST     0.42f
 
@@ -222,6 +221,7 @@ typedef struct {
     uint32_t drawn_lc;
     int drawn_style;
     float drawn_sy;
+    bool drawn_show_sy;
     bool dirty;
     uint32_t last_ms;
 } kit_graph_t;

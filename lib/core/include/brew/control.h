@@ -145,18 +145,14 @@ struct ChamberDefaults {
     }
 };
 
-/**
- * Fixed-capacity history, oldest first: the graph's time window. Capacity matches brew_ui's
- * BREW_HIST_MAX (18000 samples = 1 h at the default one sample every 200 ms). When full, push()
- * drops the oldest. The buffer (72 KB) is on the heap, so on boards with PSRAM it lands there
- * instead of in internal RAM.
- */
+/** Fixed-capacity history, oldest first. Capacity matches brew_ui's BREW_HIST_MAX. */
 class History {
 public:
-    static constexpr int kCapacity = 18000;
+    static constexpr int kCapacity = 680;
 
     void clear() { n_ = 0; }
     void push(float c);
+    void decimate();
     void assign(const float * c, int n);   // keeps the newest kCapacity
     int size() const { return n_; }
     float at(int i) const { return buf_[i]; }

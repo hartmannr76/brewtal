@@ -437,7 +437,30 @@ void kit_graph_place_marker(kit_graph_t * g, const brew_model_t * m)
 
 bool kit_graph_live_moved(const kit_graph_t * g, float f)
 {
-    return g->npts == 0 || fabsf(kit_graph_temp_y(g, f) - g->pts[g->npts - 1].y) >= 1.0f;
+    if(g->npts == 0) return true;
+    if(f < g->g_min || f > g->g_max) return true;
+    return fabsf(kit_graph_temp_y(g, f) - g->pts[g->npts - 1].y) >= 1.0f;
+}
+
+static void graph_y_range(const brew_model_t * m, int n, float * mn_out, float * mx_out)
+{
+    float dmin = brew_model_hist_val(m, 0), dmax = dmin;
+    for(int i = 1; i < n; i++) {
+        const float v = brew_model_hist_val(m, i);
+        if(v < dmin) dmin = v;
+        if(v > dmax) dmax = v;
+    }
+    const float span = dmax - dmin;
+    if(span < KIT_GRAPH_MIN_SPAN_F) {
+        const float mid = 0.5f * (dmin + dmax);
+        *mn_out = mid - 0.5f * KIT_GRAPH_MIN_SPAN_F;
+        *mx_out = mid + 0.5f * KIT_GRAPH_MIN_SPAN_F;
+    }
+    else {
+        const float pad = span * 0.12f;
+        *mn_out = dmin - pad;
+        *mx_out = dmax + pad;
+    }
 }
 
 void kit_graph_render(kit_graph_t * g, const brew_model_t * m)
@@ -458,7 +481,8 @@ void kit_graph_render(kit_graph_t * g, const brew_model_t * m)
         return;
     }
     const float tg = m->sp_f[m->mode];
-    const float mn = BREW_T_MIN, mx = BREW_T_MAX;   /* fixed scale: never rescaled */
+    float mn, mx;
+    graph_y_range(m, n, &mn, &mx);
     g->g_min = mn;
     g->g_max = mx;
 
@@ -511,12 +535,13 @@ void kit_graph_render(kit_graph_t * g, const brew_model_t * m)
 
     const uint32_t lc = kit_line[brew_model_vstate(m)];
     const bool mist = m->graph_style == BREW_GRAPH_MIST;
-    const float sy = g->yt + (g->yb - g->yt) * (1.0f - (tg - mn) / (mx - mn));   /* target, screen y */
+    const bool show_sy = tg >= mn && tg <= mx;
+    const float sy = show_sy ? (g->yt + (g->yb - g->yt) * (1.0f - (tg - mn) / (mx - mn))) : 0.0f;
 
     /* A new sample in a long window moves the drawn points by a fraction of a pixel: if nothing
      * moved by a visible amount, leave the canvas alone (no redraw, no flush). */
     bool same = g->ndrawn == g->npts && g->drawn_lc == lc && g->drawn_style == (int)m->graph_style &&
-                fabsf(g->drawn_sy - sy) < 0.25f;
+                g->drawn_show_sy == show_sy && (!show_sy || fabsf(g->drawn_sy - sy) < 0.25f);
     for(int i = 0; same && i < g->npts; i++)
         same = fabsf(g->drawn[i].x - g->pts[i].x) < 0.25f && fabsf(g->drawn[i].y - g->pts[i].y) < 0.25f;
     if(same) {
@@ -528,14 +553,20 @@ void kit_graph_render(kit_graph_t * g, const brew_model_t * m)
     g->drawn_lc = lc;
     g->drawn_style = (int)m->graph_style;
     g->drawn_sy = sy;
+    g->drawn_show_sy = show_sy;
     /* the fill works in parent rows; shift x into the canvas (a no-op for full-width canvases) */
     if(g->cx != 0)
         for(int i = 0; i < g->npoly; i++) g->poly[i].x -= (float)g->cx;
 
     /* Everything is drawn straight into the canvas pixels (no LVGL draw tasks), and only the
-     * rows the curve uses are cleared, drawn and invalidated: this runs every 200 ms. */
+     * rows the curve uses are cleared, drawn and invalidated. */
     const float glow_w = mist ? g->line_w * 3.6f : g->line_w;
-    float ylo = sy, yhi = sy;
+    float ylo = g->npoly > 0 ? g->poly[0].y : g->pts[0].y;
+    float yhi = ylo;
+    if(show_sy) {
+        if(sy < ylo) ylo = sy;
+        if(sy > yhi) yhi = sy;
+    }
     for(int i = 0; i < g->npoly; i++) {
         if(g->poly[i].y < ylo) ylo = g->poly[i].y;
         if(g->poly[i].y > yhi) yhi = g->poly[i].y;
@@ -563,8 +594,9 @@ void kit_graph_render(kit_graph_t * g, const brew_model_t * m)
     brew_graph_mask(g->buf + (size_t)r0 * g->cw * 4, g->cw, r1 - r0 + 1, g->cy + r0, fx0, fx1,
                     g->clip_cx - (float)g->cx, g->clip_cy, g->clip_r);
 
-    /* setpoint reference on top, unfaded: dotted, 22% white, across the plot */
-    brew_graph_dash_h(g->buf, g->cw, g->ch, g->cy, fx0, g->x1 - (float)g->cx, sy, 0xFFFFFF, 56.0f / 255.0f, 2, 6);
+    /* setpoint reference on top, unfaded: dotted, 22% white, across the plot (only when in range) */
+    if(show_sy)
+        brew_graph_dash_h(g->buf, g->cw, g->ch, g->cy, fx0, g->x1 - (float)g->cx, sy, 0xFFFFFF, 56.0f / 255.0f, 2, 6);
 
     /* redraw what changed: the rows drawn last time and this time */
     lv_area_t a;
