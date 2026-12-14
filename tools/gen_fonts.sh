@@ -16,12 +16,26 @@ cd "$WORK"
 npm init -y >/dev/null
 npm i --silent lv_font_conv @tabler/icons-webfont inter-ui
 ${PYTHON:-python3} - <<'PY'
+import math
 from fontTools.ttLib import TTFont
 from fontTools.varLib.instancer import instantiateVariableFont
+from fontTools.pens.ttGlyphPen import TTGlyphPen
+from fontTools.pens.transformPen import TransformPen
 src = "node_modules/inter-ui/variable/InterVariable.woff2"
 for w, opsz in ((200, 32), (300, 32), (360, 32), (450, 14), (560, 14), (600, 14)):
     f = TTFont(src); f.flavor = None
     instantiateVariableFont(f, {"wght": w, "opsz": opsz}).save(f"Inter-{w}.ttf")
+for w, opsz in ((360, 32), (400, 32)):
+    f = TTFont(src); f.flavor = None
+    f = instantiateVariableFont(f, {"wght": w, "opsz": opsz})
+    glyf, gset = f["glyf"], f.getGlyphSet()
+    xform = (1, 0, math.tan(math.radians(4.5)), 1, 0, 0)
+    for name in list(glyf.keys()):
+        if glyf[name].numberOfContours == 0: continue
+        pen = TTGlyphPen(gset)
+        gset[name].draw(TransformPen(pen, xform))
+        glyf[name] = pen.glyph()
+    f.save(f"Inter-{w}-Slant4.ttf")
 PY
 C=node_modules/.bin/lv_font_conv
 T=node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.ttf
@@ -34,9 +48,9 @@ UNIT="0xB0,0x43,0x46"                              # deg C F
 CAPS="0x20-0x5A,0xB7"                              # space .. Z, middle dot
 px() { ${PYTHON:-python3} -c "print(round($1 * $DIA / 360))"; }
 gen() { $C --no-compress --bpp 4 --format lvgl --lv-include lvgl.h "$@"; }
-gen --size "$(px 94)" --font Inter-200.ttf -r $DIG --lv-font-name brew_font_num_big  -o "$OUT/brew_font_num_big.c"
+gen --size "$(px 94)" --font Inter-360-Slant4.ttf -r $DIG --lv-font-name brew_font_num_big  -o "$OUT/brew_font_num_big.c"
 gen --size "$(px 68)" --font Inter-200.ttf -r $DIG --lv-font-name brew_font_num_hist -o "$OUT/brew_font_num_hist.c"
-gen --size "$(px 18)" --font Inter-300.ttf -r $UNIT --lv-font-name brew_font_deg_big  -o "$OUT/brew_font_deg_big.c"
+gen --size "$(px 18)" --font Inter-400-Slant4.ttf -r $UNIT --lv-font-name brew_font_deg_big  -o "$OUT/brew_font_deg_big.c"
 gen --size "$(px 14)" --font Inter-300.ttf -r $UNIT --lv-font-name brew_font_deg_hist -o "$OUT/brew_font_deg_hist.c"
 gen --size "$(px 18)" --font Inter-450.ttf -r $TXT --lv-font-name brew_font_status -o "$OUT/brew_font_status.c"
 gen --size "$(px 16)" --font Inter-450.ttf -r $TXT --lv-font-name brew_font_small  -o "$OUT/brew_font_small.c"

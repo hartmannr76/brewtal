@@ -337,9 +337,9 @@ static lv_obj_t * make_view(lv_obj_t * parent, int32_t pad_top, int32_t gap)
  *     doesn't move it does nothing. One that starts in the middle is the knob press when it's a
  *     tap, and nothing when it drags.
  *   - lists: an LVGL scroll container (list_sc) with centre snapping and momentum. The row that
- *     ends up in the middle is selected; a tap (LVGL sends no click after a scroll) opens the
- *     row under the finger.
- *   - anywhere else a tap is the knob press (on a list, only rows act). */
+ *     ends up in the middle is selected; any single tap (anywhere on the screen, not a scroll)
+ *     acts as the knob press on the currently selected item.
+ *   - anywhere else a tap is the knob press. */
 static lv_point_t touch_point(void)
 {
     lv_point_t p = { 0, 0 };
@@ -417,28 +417,15 @@ static void list_cb(lv_event_t * e)
         if(U.list_finger) list_select_centred();
         return;
     }
-    if(code == LV_EVENT_CLICKED) {              /* a tap, not a scroll: the row under the finger */
-        const lv_point_t p = touch_point();
-        lv_area_t sc;
-        lv_obj_get_coords(U.list_sc, &sc);
-        const int32_t mid = (sc.y1 + sc.y2) / 2;
-        for(int i = 0; i < U.rows.count; i++) {
-            lv_area_t a;
-            lv_obj_get_coords(U.rows.item[i], &a);
-            const int32_t cy = (a.y1 + a.y2) / 2;
-            if(LV_ABS(p.y - cy) <= ROW_H / 2 && LV_ABS(cy - mid) <= ROW_H * 3 / 2) {   /* shown rows only */
-                brew_ui_list_tap(i);
-                return;
-            }
-        }
+    if(code == LV_EVENT_CLICKED) {              /* a tap, not a scroll: same as knob press on current item */
+        brew_ui_press();
     }
 }
 
 static void tap_cb(lv_event_t * e)
 {
     LV_UNUSED(e);
-    if(M->view == BREW_VIEW_LIST) return;   /* on a list only the rows act */
-    brew_ui_press();                         /* a tap anywhere else is the knob press */
+    brew_ui_press();
 }
 
 static void round_create(lv_obj_t * screen, const brew_model_t * m)
