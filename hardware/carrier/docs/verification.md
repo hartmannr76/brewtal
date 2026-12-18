@@ -34,3 +34,8 @@ Source column below says where each number came from.
 | Gland positions | All wall positions are planned from the drawing, not test-fitted |
 | 3D models | K1/K2, J1/J7/J8 and U1 use **placeholder boxes** (`../lib/3d/`), not vendor models. Only PS1 uses KiCad's model |
 | U2 MCP23008 INT | No pull-up on the board. Firmware must enable GPIO12's internal pull-up, or set INT to push-pull |
+## Found on the v1 board
+
+| Item | What was found | Fix |
+| --- | --- | --- |
+| Head 5 V too low for the AMOLED 1.75 | On 2026-12-15, Ricky ran the board from the DevKit's USB with JP3 closed. He measured about 4.2 V at the AMOLED header with the display connected, and the display stayed dark. The same display boots on its own USB-C. Waveshare's schematic wires header pin 1 straight to USB VBUS and the AXP2101 VBUS input. The AXP2101's default input-voltage limit is about 4.36 V (taken from the XPowers driver, not read in the datasheet), so at 4.2 V it draws almost nothing. Two Schottky drops (D1 or the DevKit's diode, then D3, SS34) plus F3 leave too little. On mains it is expected to read about 4.3 V | Bench: power the head from its own USB, with only GND/TX/RX on J2. Rework: bridge D3. `verify.py --bridge=D3` gives about 4.5 V typical, 4.05 V worst case, so measure it. For the box on mains, also bridge D1 (`--bridge=D1,D3`: 4.5 V worst case), and stop bench-powering over USB once D1 is bridged. With D3 bridged, the head's USB can back-feed the carrier, so don't plug it in while the head is on J2. v2: replace D1/D3 with an ideal diode or load switch so the head sees at least 4.75 V |

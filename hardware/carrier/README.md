@@ -58,6 +58,9 @@ zip, and the JLCPCB assembly BOM and CPL into `exports/`. To run only the checks
   6 / 3 / 1 / 2.9 / 0.5 mm; every mains net in the MAINS class; the isolation strip keep-out in place.
 - The antenna keep-out still covers the DevKit's module end (module plus 3 mm), wherever U1 sits.
 - JLCPCB: outline within 100 x 100 mm, 2 layers, holes at least 0.5 mm and pad copper 0.3 mm from the edge.
+- Head supply: follows the nets from each 5 V source (PS1, and the DevKit's USB with JP3 closed) to J2 pin 1, adds
+  the diode and PTC drops at each display's current, and fails if the worst case is below what that display needs
+  (`HEADS` in the script). `--bridge=D3` (or `--bridge=D1,D3`) shows the result of a rework that bridges those parts.
 
 If you swap a part on purpose (another relay, another terminal block), update its entry at the top of
 `verify.py` from that part's datasheet. The checks don't replace a look at the 1:1 fit-test PDF with the
