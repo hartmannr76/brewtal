@@ -11,12 +11,13 @@ Designed to sit on the right half (`X = 150..200 mm`) of the **Hammond 1554P2GY 
 | Ref | Type | Function | Pinout (Pin 1 = square pad) |
 | --- | --- | --- | --- |
 | **`J1`** | **JST-XH 1×4** (`2.50 mm`) | **HV Link** *(to future HV board or 12 V bench supply)* | `1: +12V`, `2: GND`, `3: HEAT_EN (GPIO6)`, `4: COOL_EN (GPIO7)` |
-| **`J2`** | **JST-PH 1×4** (`2.00 mm`) | **Display Head** *(Waveshare AMOLED)* | `1: +5V_HEAD`, `2: GND`, `3: TX (GPIO17)`, `4: RX (GPIO18)` |
+| **`J2`** | **JST-PH 1×4** (`2.00 mm`) | **Display Head** *(Waveshare AMOLED, `C5` 47 µF beside)* | `1: +5V_HEAD`, `2: GND`, `3: TX (GPIO17)`, `4: RX (GPIO18)` |
 | **`J3`** | **Pin Header 1×6** (`2.54 mm`) | **AUX / Bench I/O** | `1: +5V`, `2: +3V3`, `3: GND`, `4: GND`, `5: CH3 (GPIO15)`, `6: CH4 (GPIO16)` |
-| **`J4`** | **JST-PH 1×3** (`2.00 mm`) | **DS18B20 Probe** *(onboard 4.7 kΩ `R8`)* | `1: +3V3`, `2: DATA (GPIO5)`, `3: GND` |
-| **`J5`** | **JST-PH 1×6** (`2.00 mm`) | **PT100 / MAX31865 SPI** *(1-to-1 breakout order)* | `1: +3V3`, `2: GND`, `3: CLK (GPIO12)`, `4: SDO/MISO (GPIO13)`, `5: SDI/MOSI (GPIO11)`, `6: CS (GPIO10)` |
+| **`J5`** | **JST-PH 1×6** (`2.00 mm`) | **Unified Probe Port** *(SPI / 1-Wire / ADC / I2C, onboard 4.7 kΩ `R8` on Pin 6)* | `1: +3V3`, `2: GND`, `3: CLK/SCL (GPIO12)`, `4: SDO/SDA (GPIO13)`, `5: SDI (GPIO11)`, `6: CS/1-Wire/ADC1 (GPIO10)` |
 | **`J6`** | **JST-SH 1×4** (`1.00 mm`) | **Qwiic I2C** *(onboard 4.7 kΩ `R12/R13`)* | `1: GND`, `2: +3V3`, `3: SDA (GPIO8)`, `4: SCL (GPIO9)` |
 | **`J10`** | **USB-C 16P** (`GCT USB4105`) | **Bench 5 V Power + ESP32-S3 Native USB** | `D+/D-` → `GPIO20/19` via `22 Ω` (`R20/R21`); `5.1 kΩ` CC (`R18/R19`) |
+
+*Unified `J5` probe port:* Matches the MAX31865 breakout header 1-to-1 (`3V3, GND, CLK, SDO, SDI, CS`), while `R8` (`4.7 kΩ` to `+3V3` on Pin 6 / `GPIO10` ADC1) does triple duty—keeping MAX31865 `CS` cleanly high at boot, supplying the mandatory 1-Wire pull-up for a DS18B20 on pins `1, 2, 6`, and acting as the upper divider resistor for an NTC thermistor on `ADC1` (compatible with Wi-Fi)—so firmware can auto-detect the connected probe with zero jumpers.
 
 *Keying safety:* `J1` (`HV_LINK`, `12 V`) uses **2.50 mm JST-XH** while `J2` (`HEAD`, `5 V`) uses **2.00 mm JST-PH**, making it physically impossible to plug the 5 V display into the 12 V HV link.
 
