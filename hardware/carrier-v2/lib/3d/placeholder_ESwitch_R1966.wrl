@@ -1,0 +1,56 @@
+#VRML V2.0 utf8
+# Placeholder 3D model for E-Switch R1966 SPST 15A 125VAC Power Rocker Switch
+# Units in KiCad VRML are inches/2.54 -> 1 VRML unit = 2.54 mm
+# Body: 13.9 x 20.8 x 13.5 mm -> 5.472 x 8.189 x 5.315 VRML units
+
+# Lower housing body (dark charcoal)
+Transform {
+  translation 0 0 2.65
+  children [
+    Shape {
+      appearance Appearance {
+        material Material {
+          diffuseColor 0.12 0.12 0.13
+          specularColor 0.25 0.25 0.25
+          shininess 0.3
+        }
+      }
+      geometry Box { size 5.10 7.60 5.30 }
+    }
+  ]
+}
+
+# Top bezel flange
+Transform {
+  translation 0 0 5.45
+  children [
+    Shape {
+      appearance Appearance {
+        material Material {
+          diffuseColor 0.10 0.10 0.11
+          specularColor 0.3 0.3 0.3
+          shininess 0.4
+        }
+      }
+      geometry Box { size 5.47 8.19 0.55 }
+    }
+  ]
+}
+
+# Tilted red/crimson rocker actuator (easy to spot as mains power switch)
+Transform {
+  translation 0 0 6.15
+  rotation 1 0 0 0.22
+  children [
+    Shape {
+      appearance Appearance {
+        material Material {
+          diffuseColor 0.72 0.12 0.12
+          specularColor 0.35 0.35 0.35
+          shininess 0.45
+        }
+      }
+      geometry Box { size 4.10 6.20 1.40 }
+    }
+  ]
+}

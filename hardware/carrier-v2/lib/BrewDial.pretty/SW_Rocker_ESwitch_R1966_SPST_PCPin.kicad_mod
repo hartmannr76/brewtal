@@ -1,0 +1,139 @@
+(footprint "SW_Rocker_ESwitch_R1966_SPST_PCPin"
+	(version 20241229)
+	(generator "brewdial_rev2")
+	(layer "F.Cu")
+	(descr "E-Switch R1966 Series SPST Power Rocker Switch, 15A 125VAC / 10A 250VAC UL/cUL, Straight PC Pins (7.0 mm pitch, verify 1:1 fit-test with physical switch)")
+	(tags "rocker switch mains 15A 125VAC E-Switch R1966 SPST")
+	(property "Reference" "SW1"
+		(at 0 -12.0 0)
+		(layer "F.SilkS")
+		(uuid "33a5e78c-1290-4a8e-9b1f-111111111101")
+		(effects
+			(font
+				(size 1.0 1.0)
+				(thickness 0.15)
+			)
+		)
+	)
+	(property "Value" "R1966 (15A 125VAC)"
+		(at 0 12.0 0)
+		(layer "F.Fab")
+		(uuid "33a5e78c-1290-4a8e-9b1f-111111111102")
+		(effects
+			(font
+				(size 1.0 1.0)
+				(thickness 0.15)
+			)
+		)
+	)
+	(property "Datasheet" "https://www.e-switch.com/product-catalog/r1966-series-illuminated-power-rocker-switch/"
+		(at 0 0 0)
+		(unlocked yes)
+		(layer "F.Fab")
+		(hide yes)
+		(uuid "33a5e78c-1290-4a8e-9b1f-111111111103")
+		(effects
+			(font
+				(size 1.27 1.27)
+				(thickness 0.15)
+			)
+		)
+	)
+	(property "Description" "E-Switch R1966 SPST 15A 125VAC PC-Pin Power Rocker Switch"
+		(at 0 0 0)
+		(unlocked yes)
+		(layer "F.Fab")
+		(hide yes)
+		(uuid "33a5e78c-1290-4a8e-9b1f-111111111104")
+		(effects
+			(font
+				(size 1.27 1.27)
+				(thickness 0.15)
+			)
+		)
+	)
+	(attr through_hole)
+	(fp_rect
+		(start -6.95 -10.4)
+		(end 6.95 10.4)
+		(stroke
+			(width 0.12)
+			(type solid)
+		)
+		(fill none)
+		(layer "F.SilkS")
+		(uuid "33a5e78c-1290-4a8e-9b1f-111111111105")
+	)
+	(fp_text user "I"
+		(at 0 -8.2 0)
+		(layer "F.SilkS")
+		(uuid "33a5e78c-1290-4a8e-9b1f-111111111106")
+		(effects
+			(font
+				(size 1.2 1.2)
+				(thickness 0.18)
+			)
+		)
+	)
+	(fp_text user "O"
+		(at 0 8.2 0)
+		(layer "F.SilkS")
+		(uuid "33a5e78c-1290-4a8e-9b1f-111111111107")
+		(effects
+			(font
+				(size 1.2 1.2)
+				(thickness 0.18)
+			)
+		)
+	)
+	(fp_rect
+		(start -7.2 -10.65)
+		(end 7.2 10.65)
+		(stroke
+			(width 0.05)
+			(type solid)
+		)
+		(fill none)
+		(layer "F.CrtYd")
+		(uuid "33a5e78c-1290-4a8e-9b1f-111111111108")
+	)
+	(fp_rect
+		(start -6.95 -10.4)
+		(end 6.95 10.4)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(fill none)
+		(layer "F.Fab")
+		(uuid "33a5e78c-1290-4a8e-9b1f-111111111109")
+	)
+	(pad "1" thru_hole oval
+		(at 0 -3.5)
+		(size 3.9 3.5)
+		(drill oval 2.2 1.2)
+		(layers "*.Cu" "*.Mask")
+		(remove_unused_layers no)
+		(uuid "33a5e78c-1290-4a8e-9b1f-111111111110")
+	)
+	(pad "2" thru_hole oval
+		(at 0 3.5)
+		(size 3.9 3.5)
+		(drill oval 2.2 1.2)
+		(layers "*.Cu" "*.Mask")
+		(remove_unused_layers no)
+		(uuid "33a5e78c-1290-4a8e-9b1f-111111111111")
+	)
+	(embedded_fonts no)
+	(model "${KIPRJMOD}/lib/3d/placeholder_ESwitch_R1966.wrl"
+		(offset
+			(xyz 0 0 0)
+		)
+		(scale
+			(xyz 1 1 1)
+		)
+		(rotate
+			(xyz 0 0 0)
+		)
+	)
+)

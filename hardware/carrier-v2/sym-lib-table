@@ -1,0 +1,4 @@
+(sym_lib_table
+	(version 7)
+	(lib (name "BrewDial") (type "KiCad") (uri "${KIPRJMOD}/lib/BrewDial.kicad_sym") (options "") (descr "BrewDial project symbols"))
+)
