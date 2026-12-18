@@ -141,6 +141,8 @@ typedef struct {
     /* from the controller */
     float temp_f;
     bool temp_known;          /* a reading has arrived */
+    int temp_disp_tenths;     /* hysteresis-stabilized display value, in 0.1 deg of active units */
+    bool temp_disp_valid;     /* true once temp_disp_tenths has been seeded for current units */
     float sp_f[2];            /* target per mode */
     brew_mode_t mode;
     bool paused;

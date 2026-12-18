@@ -56,6 +56,17 @@ private:
     I2cBus & bus_;
 };
 
+/**
+ * One chip on an SPI bus (handles its own chip-select per transfer).
+ * Full-duplex: tx and/or rx may be null (null tx sends 0x00, null rx discards MISO).
+ */
+class SpiDevice {
+public:
+    virtual ~SpiDevice() = default;
+    virtual bool begin() = 0;
+    virtual bool transfer(const uint8_t * tx, uint8_t * rx, size_t n) = 0;
+};
+
 /** Byte stream (UART, USB CDC, RS-485). Non-blocking. */
 class ByteStream {
 public:

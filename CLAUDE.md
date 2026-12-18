@@ -144,3 +144,8 @@ Touch was confirmed good on the AMOLED 1.75 on 2026-11-30. Don't regress it:
   `sim/build-msvc/Release/bench_check bench/host_baseline.csv --update-baseline` and commit the baseline with the
   change: never update it just to make the check pass. Its fps/ms are estimates (`sim/harness/bench_model.h`,
   refit with `device_bench.py --fit`). Benchmark code stays out of production firmware and the web harness.
+- Carrier PCB (`hardware/carrier/`): before ordering or changing any power path, run
+  `& "C:\Program Files\KiCad\10.0\bin\python.exe" hardware/carrier/scripts/verify.py` (checks ERC/DRC, footprints,
+  mains copper/isolation, and `HEADS` voltage-drop budgets on `J2`) and verify worst-case loaded rail voltage
+  (including boot/inrush spikes, diode `Vf`, PTC `R1max`, and harness wire resistance) in KiCad's `ngspice`
+  so every downstream PMIC/regulator (e.g. Waveshare AXP2101 `VBUS`) stays safely above its valid threshold.
