@@ -890,10 +890,34 @@ uint32_t brew_model_wifi_done(brew_model_t * m)
 
 /* ------------------------------------------------------------------ controller -> model */
 
+/* Hysteresis half-band on the displayed 0.1-degree digit (in active display units, F or C).
+ * Once a tenth is shown (e.g. 64.1), the reading must move at least 0.05 + 0.03 = 0.08 away
+ * before stepping to the next tenth, eliminating +/-0.1 chatter on rounding boundaries. */
+#define BREW_TEMP_DISP_HYST 0.03f
+
+static void update_disp_temp(brew_model_t * m)
+{
+    if(!m->temp_known) {
+        m->temp_disp_valid = false;
+        return;
+    }
+    const float v = brew_model_to_disp(m, m->temp_f);
+    if(!m->temp_disp_valid) {
+        m->temp_disp_tenths = (int)lroundf(v * 10.0f);
+        m->temp_disp_valid = true;
+        return;
+    }
+    const float shown = (float)m->temp_disp_tenths * 0.1f;
+    if(fabsf(v - shown) >= 0.05f + BREW_TEMP_DISP_HYST) {
+        m->temp_disp_tenths = (int)lroundf(v * 10.0f);
+    }
+}
+
 void brew_model_temp_text(const brew_model_t * m, char * buf, size_t n)
 {
     if(m->setting) brew_model_fmt_temp(m, buf, n, m->draft_f);
     else if(!m->temp_known) snprintf(buf, n, "--");   /* never a made-up number */
+    else if(m->temp_disp_valid) snprintf(buf, n, "%.1f", (double)m->temp_disp_tenths * 0.1);
     else brew_model_fmt_temp(m, buf, n, m->temp_f);
 }
 
@@ -901,6 +925,7 @@ uint32_t brew_model_set_no_reading(brew_model_t * m)
 {
     if(!m->temp_known) return 0;
     m->temp_known = false;
+    m->temp_disp_valid = false;
     return BREW_CH_TEMP | BREW_CH_REFRESH | BREW_CH_GRAPH;
 }
 
@@ -909,6 +934,7 @@ uint32_t brew_model_set_temp(brew_model_t * m, float f)
     const bool first = !m->temp_known;
     m->temp_f = f;
     m->temp_known = true;
+    update_disp_temp(m);
     /* the first reading makes the live point appear: draw the graph now */
     return BREW_CH_TEMP | BREW_CH_REFRESH | BREW_CH_ANIMATE | (first ? BREW_CH_GRAPH : 0u);
 }
@@ -945,7 +971,11 @@ uint32_t brew_model_set_mode(brew_model_t * m, brew_mode_t mode, bool paused)
 
 uint32_t brew_model_set_units(brew_model_t * m, bool celsius)
 {
-    m->celsius = celsius;
+    if(m->celsius != celsius) {
+        m->celsius = celsius;
+        m->temp_disp_valid = false;
+        update_disp_temp(m);
+    }
     return BREW_CH_REFRESH;
 }
 

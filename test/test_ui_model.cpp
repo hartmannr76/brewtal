@@ -1132,3 +1132,47 @@ TEST(ui_model_touch_scrolls_and_taps_list_rows)
     CHECK(m.view == BREW_VIEW_LIST);
     CHECK(c.tunings >= 1);
 }
+
+TEST(ui_model_temp_display_hysteresis_suppresses_boundary_chatter)
+{
+    brew_model_t m;
+    brew_model_init(&m, nullptr);
+    char b[16];
+
+    auto shown = [&]() {
+        brew_model_temp_text(&m, b, sizeof(b));
+        return std::string(b);
+    };
+
+    /* First reading seeds directly to nearest tenth (64.03 -> 64.0). */
+    brew_model_set_temp(&m, 64.03f);
+    CHECK_EQ(shown(), std::string("64.0"));
+
+    /* Crossing the 64.05 rounding line by < 0.03 (e.g. 64.07) stays pinned at 64.0. */
+    brew_model_set_temp(&m, 64.07f);
+    CHECK_EQ(shown(), std::string("64.0"));
+
+    /* Reaching >= 64.08 steps cleanly to 64.1. */
+    brew_model_set_temp(&m, 64.09f);
+    CHECK_EQ(shown(), std::string("64.1"));
+
+    /* Dropping back across 64.05 (to 64.03) stays pinned at 64.1 instead of chattering. */
+    brew_model_set_temp(&m, 64.03f);
+    CHECK_EQ(shown(), std::string("64.1"));
+
+    /* Dropping below 64.02 steps cleanly back to 64.0. */
+    brew_model_set_temp(&m, 64.01f);
+    CHECK_EQ(shown(), std::string("64.0"));
+
+    /* Unit toggle re-seeds cleanly in Celsius (64.01 F = 17.78 C -> 17.8). */
+    brew_model_set_units(&m, true);
+    CHECK_EQ(shown(), std::string("17.8"));
+
+    /* Losing the reading resets hysteresis so recovery seeds directly. */
+    brew_model_set_no_reading(&m);
+    CHECK_EQ(shown(), std::string("--"));
+    brew_model_set_units(&m, false);
+    brew_model_set_temp(&m, 65.46f);
+    CHECK_EQ(shown(), std::string("65.5"));
+    brew_model_free(&m);
+}

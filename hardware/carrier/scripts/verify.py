@@ -89,6 +89,29 @@ JLC_COPPER_TO_EDGE = 0.3   # mm, copper to board edge (routed outline)
 ANTENNA = [(0.7, -12.0, 24.7, -1.12), (1.7, -1.12, 23.64, 3.88)]
 
 
+# Head supply (J2 pin 1). The path from each source to +5V_HEAD is found from the board's nets, so a changed
+# part or route changes the result. Drops are at the head's current. The numbers are typical and worst-case
+# readings; where they're assumed, the comment says so. Check them against the parts you actually fit.
+HEAD_NET = "/+5V_HEAD"
+HEAD_SOURCES = {
+    # net: (what feeds it, typical V, worst-case low V)
+    "/+5V_PS": ("PS1 HLK-5M05 on mains", 5.0, 4.8),             # Hi-Link: 5.0 V +-0.2 V
+    "/DEVKIT_5V": ("DevKit USB, JP3 closed", 4.7, 4.35),         # USB 5.0 V (-5 %) less the DevKit's own
+                                                                # input diode. Assumed: not measured
+}
+SCHOTTKY_VF = {"SS34": (0.35, 0.45)}   # V at 0.1-0.5 A, 25 C (typ, worst): typical-curve reading, assumed
+PTC_R = {"500mA PTC 1206": (0.4, 1.0)} # ohm (typ, R1max) for 0.5 A-hold 1206 parts, e.g. Bourns MF-NSMF050
+# Heads: (lowest VBUS/5 V input it runs from, current it draws in A). Currents are assumed until measured.
+HEADS = {
+    # Measured on v1: dark at 4.2, 4.5 and 4.67 V on header VBUS, runs at 5.0 V from USB (2026-12-15/16).
+    # The real threshold between those isn't measured yet, so 4.9 V is a guess with margin. Header VBUS is
+    # wired straight to the AXP2101's VBUS input, but Waveshare only documents USB-C and BAT as power inputs
+    "Waveshare AMOLED 1.75": (4.9, 0.3),
+    # HX3406 buck (VCC_5V -> 3.3 V) on Elecrow's main board; ~3.6 V allows for its dropout. Unverified
+    "Elecrow CrowPanel 2.1": (3.6, 0.5),
+}
+
+
 def rel(fp, pad, origin):
     """Pad position relative to origin pad, rotated back into the footprint's own frame."""
     dx, dy = mm(pad.GetX() - origin.GetX()), mm(pad.GetY() - origin.GetY())
@@ -189,6 +212,69 @@ def check_antenna(board):
         ": misses " + ", ".join(missed) if missed else ""))
 
 
+def head_paths(board, bridged):
+    """Every path from a source net to HEAD_NET through two-pad series parts, as lists of footprints.
+    Diodes pass only anode (pad 2) to cathode (pad 1); a JP is taken as closed; refs in `bridged` as 0 ohm."""
+    edges = {}   # net -> [(next net, footprint)]
+    for fp in board.GetFootprints():
+        ref = fp.GetReference()
+        pads = {p.GetNumber(): p.GetNetname() for p in fp.Pads()}
+        if len(pads) != 2 or not (ref[:1] in "DFR" or ref.startswith("JP")) or ref.startswith("LED"):
+            continue
+        a, b = pads.get("1"), pads.get("2")
+        if not a or not b or "GND" in (a, b):
+            continue
+        if ref[0] == "D" and ref not in bridged:
+            edges.setdefault(b, []).append((a, fp))   # anode -> cathode only
+        else:
+            edges.setdefault(a, []).append((b, fp))
+            edges.setdefault(b, []).append((a, fp))
+    found = {}
+
+    def walk(net, seen, path):
+        if net == HEAD_NET:
+            found.setdefault(path[0][0], []).append([fp for _, fp in path[1:]])
+            return
+        for nxt, fp in edges.get(net, []):
+            if nxt not in seen:
+                walk(nxt, seen | {nxt}, path + [(nxt, fp)])
+
+    for src in HEAD_SOURCES:
+        walk(src, {src}, [(src, None)])
+    return found
+
+
+def check_head_supply(board, bridged):
+    print("\nHead supply (J2 pin 1)%s" % (" with %s bridged" % ", ".join(sorted(bridged)) if bridged else ""))
+    paths = head_paths(board, bridged)
+    check(set(paths) == set(HEAD_SOURCES), "a path to %s from each source (%s)" % (
+        HEAD_NET, ", ".join(HEAD_SOURCES[s][0] for s in paths) or "none"))
+    for src, plist in paths.items():
+        name, v_typ, v_low = HEAD_SOURCES[src]
+        for parts in plist:
+            for head, (v_min, amps) in HEADS.items():
+                typ, low, chain, unknown = v_typ, v_low, [], []
+                for fp in parts:
+                    ref, val = fp.GetReference(), fp.GetValue()
+                    if ref in bridged or ref.startswith("JP"):
+                        chain.append(ref + " 0")
+                    elif ref[0] == "D" and val in SCHOTTKY_VF:
+                        d = SCHOTTKY_VF[val]
+                        typ, low = typ - d[0], low - d[1]
+                        chain.append("%s -%.2f" % (ref, d[1]))
+                    elif ref[0] == "F" and val in PTC_R:
+                        r = PTC_R[val]
+                        typ, low = typ - r[0] * amps, low - r[1] * amps
+                        chain.append("%s -%.2f" % (ref, r[1] * amps))
+                    else:
+                        unknown.append("%s (%s)" % (ref, val))
+                if unknown:
+                    check(False, "%s from %s: no drop figure for %s; add one above" % (head, name, ", ".join(unknown)))
+                    continue
+                check(low >= v_min, "%s from %s: %.2f V typ, %.2f V worst, needs %.2f V at %.1f A [%s]" % (
+                    head, name, typ, low, v_min, amps, ", ".join(chain)))
+
+
 def seg_dist(px, py, ax, ay, bx, by):
     dx, dy = bx - ax, by - ay
     t = 0 if dx == dy == 0 else max(0, min(1, ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy)))
@@ -263,6 +349,8 @@ def main():
     check_mains(board)
     check_antenna(board)
     check_fab(board)
+    bridged = {r for a in sys.argv[1:] if a.startswith("--bridge=") for r in a[9:].split(",") if r}
+    check_head_supply(board, bridged)
     if "--no-kicad" not in sys.argv:
         check_kicad()
     print("\n%s" % ("All checks passed." if not failures else "%d check(s) FAILED." % len(failures)))
