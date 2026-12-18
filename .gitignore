@@ -56,6 +56,15 @@ Desktop.ini
 # Claude Code: per-user settings (CLAUDE.md, the project instructions, is shared)
 .claude/settings.local.json
 
+# ---------------------------------------------------------------- KiCad (hardware/*)
+*-backups/
+*.lck
+~*.lck
+*.kicad_prl
+fp-info-cache
+_autosave-*
+hardware/*/exports/
+
 # ---------------------------------------------------------------- secrets
 # Local credentials (e.g. secrets/brewfather.env). Only the empty templates are tracked.
 secrets/*
