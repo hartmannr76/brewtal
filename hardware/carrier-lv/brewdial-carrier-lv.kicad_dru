@@ -1,0 +1,13 @@
+(version 1)
+# Low-voltage Carrier Board (carrier-lv) — zero mains copper on this PCB.
+(rule "gnd_npth_hole"
+  (condition "A.NetName == 'GND' && B.Pad_Type == 'NPTH, mechanical'")
+  (constraint hole_clearance (min 0.5mm)))
+# GND through-hole pads are joined by tracks as well as the pours, so one thermal spoke is enough.
+(rule "gnd_tht_spokes"
+  (condition "A.NetName == 'GND' && A.Type == 'Pad'")
+  (constraint min_resolved_spokes (min 1)))
+# GCT USB4105 (J10) datasheet has 0.194 mm from GND pads A1/A12/B1/B12 to its own plastic alignment pegs (JLCPCB min 0.15 mm).
+(rule "j10_usb_npth"
+  (condition "A.memberOfFootprint('J10') && B.memberOfFootprint('J10') && B.Pad_Type == 'NPTH, mechanical'")
+  (constraint hole_clearance (min 0.18mm)))
