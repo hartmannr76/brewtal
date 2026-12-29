@@ -90,28 +90,30 @@ private:
 };
 
 /**
- * The probe the controller reads. The beer itself is a FakePlant (reacts to the relays when
- * `physics` is on); faults are applied between the beer and the reading.
+ * The physical beer/probe channel. The beer itself is a FakePlant (reacts to the relays when
+ * `physics` is on); faults and which probe hardware is plugged into the unified 6-pin port
+ * (Unplugged, MAX31865 PT100 SPI, or DS18B20 1-Wire) are applied on top.
  */
 class SimProbe final : public hal::TempSensor {
 public:
     enum class Fault : uint8_t { None = 0, Disconnected = 1, Stuck = 2, Noisy = 3 };
+    enum class Hardware : uint8_t { Unplugged = 0, Max31865 = 1, Ds18b20 = 2 };
 
     explicit SimProbe(FakePlant & plant) : plant_(plant) {}
 
     bool begin() override { return true; }
 
-    void update(uint32_t now) override
+    void stepPlant(uint32_t now)
     {
         if(physics) plant_.update(now);
         else {
             plant_.update(now);           // keep its clock moving
             plant_.set(hold_c_);          // ...but the temperature stays where the page put it
         }
-        /* like a DS18B20 at 12 bits: a new reading every period_ms, held in between */
-        if(have_ && now - read_ms_ < period_ms) return;
-        have_ = true;
-        read_ms_ = now;
+    }
+
+    hal::TempReading sample(uint32_t now)
+    {
         hal::TempReading r = plant_.latest();
         r.celsius += offset_c;
         switch(fault) {
@@ -123,6 +125,17 @@ public:
         if(fault != Fault::Stuck) stuck_c_ = r.celsius;
         r.at_ms = now;
         last_ = r;
+        return r;
+    }
+
+    void update(uint32_t now) override
+    {
+        stepPlant(now);
+        /* like a DS18B20 at 12 bits: a new reading every period_ms, held in between */
+        if(have_ && now - read_ms_ < period_ms) return;
+        have_ = true;
+        read_ms_ = now;
+        sample(now);
     }
 
     hal::TempReading latest() const override { return last_; }
@@ -136,14 +149,22 @@ public:
     {
         hold_c_ = c;
         plant_.set(c);
+        refresh_gen_++;
     }
     void setPhysics(bool on)
     {
         physics = on;
         hold_c_ = plant_.actual();
     }
+    bool takeRefresh(uint32_t & seen_gen) const
+    {
+        if(seen_gen == refresh_gen_) return false;
+        seen_gen = refresh_gen_;
+        return true;
+    }
 
     bool physics = true;
+    Hardware hardware = Hardware::Max31865;
     Fault fault = Fault::None;
     float noise_c = 0.3f;    // 1 sigma
     float offset_c = 0.0f;   // calibration error
@@ -153,11 +174,58 @@ private:
     FakePlant & plant_;
     bool have_ = false;
     uint32_t read_ms_ = 0;
+    uint32_t refresh_gen_ = 0;
     hal::TempReading last_;
     float hold_c_ = 20.0f;
     float stuck_c_ = 0.0f;
     std::mt19937 rng_{ 12345 };
     std::normal_distribution<float> noise_{ 0.0f, 1.0f };
+};
+
+/**
+ * One protocol candidate (e.g., MAX31865 SPI or DS18B20 1-Wire) attached to the simulated
+ * unified 6-pin probe port. Succeeds in begin()/update() only while that matching hardware
+ * is plugged in and not faulted-disconnected, letting the real AutoTempSensor run unchanged.
+ */
+class SimCandidateProbe final : public hal::TempSensor {
+public:
+    SimCandidateProbe(SimProbe & port, SimProbe::Hardware hw, const char * label, uint32_t period_ms)
+        : port_(port), hw_(hw), label_(label), period_ms_(period_ms) {}
+
+    bool begin() override
+    {
+        have_ = false;
+        last_ = {};
+        return port_.hardware == hw_ && port_.fault != SimProbe::Fault::Disconnected;
+    }
+
+    void update(uint32_t now) override
+    {
+        port_.stepPlant(now);
+        if(port_.hardware != hw_ || port_.fault == SimProbe::Fault::Disconnected) {
+            last_.valid = false;
+            last_.at_ms = now;
+            return;
+        }
+        if(have_ && !port_.takeRefresh(refresh_gen_) && now - read_ms_ < period_ms_) return;
+        have_ = true;
+        read_ms_ = now;
+        last_ = port_.sample(now);
+    }
+
+    hal::TempReading latest() const override { return last_; }
+    const char * name() const override { return label_; }
+    bool simulated() const override { return port_.demo; }
+
+private:
+    SimProbe & port_;
+    SimProbe::Hardware hw_;
+    const char * label_;
+    uint32_t period_ms_;
+    bool have_ = false;
+    uint32_t read_ms_ = 0;
+    uint32_t refresh_gen_ = 0;
+    hal::TempReading last_{};
 };
 
 /** In-memory settings: survive a simulated controller reboot, like NVS survives a real one. */

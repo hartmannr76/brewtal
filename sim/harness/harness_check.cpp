@@ -24,6 +24,7 @@ void bd_key(int, int);
 void bd_layout(int);
 void bd_set_beer_c(float);
 void bd_set_physics(int);
+void bd_set_probe_hw(int);
 void bd_set_fault(int);
 void bd_plant(float, float, float, float, float, float, float, float);
 void bd_set_speed(float);
@@ -158,8 +159,25 @@ int main()
     check(field("state", "valid") == 0, "controller sees an invalid reading");
     check(field("heat", "on") == 0 && field("cool", "on") == 0, "fail safe: both relays off");
     bd_set_fault(0);
-    run_ms(2000);
+    run_ms(2500);
     drain_log();
+    check(field("state", "valid") == 1 && sfield("probe", "detected") == "MAX31865",
+          "re-detected MAX31865 after reconnect");
+
+    std::printf("probe hot-swap: MAX31865 -> Unplugged -> DS18B20 -> MAX31865\n");
+    bd_set_probe_hw(0);
+    run_ms(1000);
+    check(field("state", "valid") == 0 && sfield("probe", "detected") == "none",
+          "unplugged probe drops to fail-safe and scans");
+    bd_set_probe_hw(2);
+    run_ms(3000);
+    check(field("state", "valid") == 1 && sfield("probe", "detected") == "DS18B20",
+          "hot-swapped DS18B20 auto-detected on unified port");
+    bd_set_probe_hw(1);
+    run_ms(3000);
+    drain_log();
+    check(field("state", "valid") == 1 && sfield("probe", "detected") == "MAX31865",
+          "hot-swapped back to MAX31865 without reboot");
 
     std::printf("split boards over the simulated cable, 10%% byte loss\n");
     bd_set_split(1);

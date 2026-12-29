@@ -208,9 +208,10 @@ void Harness::buildController()
     c.cool_diff_c = cool_c;
     c.heat_delay_s = static_cast<uint16_t>(setup_.heat_min_off_s);
     c.cool_delay_s = static_cast<uint16_t>(setup_.cool_min_off_s);
-    ctl_ = std::make_unique<Controller>(*ctl_front_, probe_, *law_, *guard_, &settings_, c);
+    ctl_ = std::make_unique<Controller>(*ctl_front_, auto_probe_, *law_, *guard_, &settings_, c);
     boots_++;
     last_action_ = Action::Idle;
+    last_probe_transitions_ = auto_probe_.transitions();
 }
 
 /* ------------------------------------------------------------------ time */
@@ -309,6 +310,7 @@ void Harness::advanceSim(float ms)
         const uint32_t s = std::min<uint32_t>(chunk, static_cast<uint32_t>(sim_frac_));
         sim_ms_ += s;
         sim_frac_ -= static_cast<float>(s);
+        probe_.stepPlant(sim_ms_);
         ctl_->tick(sim_ms_);
         watchController();
     }
@@ -316,6 +318,11 @@ void Harness::advanceSim(float ms)
 
 void Harness::watchController()
 {
+    if(auto_probe_.transitions() != last_probe_transitions_) {
+        last_probe_transitions_ = auto_probe_.transitions();
+        if(auto_probe_.activeIndex() >= 0) log("Auto-detect: locked onto %s", auto_probe_.name());
+        else log("Auto-detect: no probe (scanning every 2 s)");
+    }
     const State & s = ctl_->state();
     if(s.temp_valid != last_valid_) {
         last_valid_ = s.temp_valid;
@@ -412,6 +419,20 @@ void Harness::setPlant(const FakePlant::Config & cfg)
         static_cast<double>(cfg.cool_w), static_cast<double>(cfg.cool_lag_s), static_cast<double>(cfg.yeast_w));
 }
 
+void Harness::setProbeHardware(int hw)
+{
+    if(hw < 0 || hw > 2) return;
+    const auto next = static_cast<SimProbe::Hardware>(hw);
+    if(probe_.hardware == next) return;
+    probe_.hardware = next;
+    static const char * const names[] = { "unplugged", "PT100 (MAX31865 SPI)", "DS18B20 (1-Wire)" };
+    log("Probe port: %s", names[hw]);
+    if(ctl_) {
+        ctl_->evaluateNow(sim_ms_);
+        watchController();
+    }
+}
+
 void Harness::setProbeFault(int f)
 {
     if(f < 0 || f > 3) return;
@@ -499,7 +520,8 @@ const uint8_t * Harness::rgba()
 std::string Harness::statusJson() const
 {
     const State & s = ctl_->state();
-    const hal::TempReading r = probe_.latest();
+    const hal::TempReading r = auto_probe_.latest();
+    const char * const det_probe = auto_probe_.activeIndex() >= 0 ? auto_probe_.name() : "none";
     const net::SetupStatus & w = wifi_setup_->status();
     char wifi[512];
     std::snprintf(wifi, sizeof(wifi),
@@ -523,7 +545,7 @@ std::string Harness::statusJson() const
         b, sizeof(b),
         "{\"ui_ms\":%u,\"sim_ms\":%u,\"speed\":%g,\"split\":%s,\"boots\":%u,\"commits\":%u,"
         "\"beer_c\":%.4f,\"reading\":{\"valid\":%s,\"c\":%.4f},"
-        "\"probe\":{\"fault\":%d,\"physics\":%s,\"noise_c\":%g,\"offset_c\":%g},"
+        "\"probe\":{\"hw\":%d,\"detected\":\"%s\",\"fault\":%d,\"physics\":%s,\"noise_c\":%g,\"offset_c\":%g},"
         "\"plant\":{\"ambient_c\":%g,\"volume_l\":%g,\"loss_w_per_k\":%g,\"heat_w\":%g,\"cool_w\":%g,"
         "\"heat_lag_s\":%g,\"cool_lag_s\":%g,\"yeast_w\":%g,\"heat_power_w\":%.2f,\"cool_power_w\":%.2f},"
         "\"state\":{\"temp_c\":%.4f,\"valid\":%s,\"sp\":[%.4f,%.4f],\"mode\":%d,\"paused\":%s,\"action\":%d,"
@@ -538,6 +560,7 @@ std::string Harness::statusJson() const
         "\"pending\":{\"wanted\":%d,\"wait_s\":%u},\"ui_status\":\"%s\",%s,%s}",
         ui_ms_, sim_ms_, static_cast<double>(speed_), split_ ? "true" : "false", static_cast<unsigned>(boots_),
         static_cast<unsigned>(settings_.commits), num(plant_.actual()), r.valid ? "true" : "false", num(r.celsius),
+        static_cast<int>(probe_.hardware), det_probe,
         static_cast<int>(probe_.fault), probe_.physics ? "true" : "false", static_cast<double>(probe_.noise_c),
         static_cast<double>(probe_.offset_c), static_cast<double>(plant_cfg_.ambient_c),
         static_cast<double>(plant_cfg_.volume_l), static_cast<double>(plant_cfg_.loss_w_per_k),

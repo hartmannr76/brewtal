@@ -87,13 +87,27 @@ uint8_t EspDs18b20::readByte()
 
 bool EspDs18b20::begin()
 {
+    state_ = State::Idle;
+    started_ = false;
+    errors_ = 0;
+    reading_.valid = false;
+
     gpio_config_t gc = {};
     gc.pin_bit_mask = 1ULL << cfg_.pin;
     gc.mode = GPIO_MODE_INPUT_OUTPUT_OD;
     gc.pull_up_en = cfg_.internal_pullup ? GPIO_PULLUP_ENABLE : GPIO_PULLUP_DISABLE;
     gpio_config(&gc);
     release(cfg_.pin);
-    return reset();
+    esp_rom_delay_us(50);
+
+    if(!reset()) return false;
+    /* Confirm line actually returned HIGH after presence pulse (rejects a dead short to GND),
+     * then verify DS18B20 family code (0x28) + CRC-8 via READ ROM (0x33). */
+    if(sample(cfg_.pin) == 0) return false;
+    writeByte(0x33);   // READ ROM (single-drop bus)
+    uint8_t rom[8];
+    for(int i = 0; i < 8; i++) rom[i] = readByte();
+    return rom[0] == 0x28 && crc8(rom, 7) == rom[7];
 }
 
 void EspDs18b20::update(uint32_t now)

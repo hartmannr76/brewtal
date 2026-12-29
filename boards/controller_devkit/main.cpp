@@ -12,6 +12,7 @@
 #include <Arduino.h>   // only for setup()/loop() and Serial
 
 #include "brew/controller.h"
+#include "brew/drivers/chips/auto_temp_sensor.h"
 #include "brew/drivers/chips/filtered_temp_sensor.h"
 #include "brew/drivers/chips/max31865.h"
 #include "brew/drivers/esp32/ds18b20.h"
@@ -111,7 +112,7 @@ EspSpiDevice probeSpi({
     .mode = 1,   // MAX31865 requires SPI mode 1 or 3
     .clock_hz = 200000,   // 200 kHz: clean edges across GY-MAX31865 10k diode level-shifter + cable
 });
-Max31865 probe(probeSpi, {
+Max31865 rtdProbe(probeSpi, {
     .r_ref_ohm = MAX31865_RREF_OHM,
     .r0_ohm = MAX31865_R0_OHM,
     .wires = kRtdWires,
@@ -119,7 +120,12 @@ Max31865 probe(probeSpi, {
     .period_ms = 500,
     .offset_c = 0.0f,
 });
-FilteredTempSensor filteredProbe(probe, { .alpha = 0.20f, .use_median3 = true });
+/* Unified 6-pin probe port: DS18B20 shares the CS/DATA pin (J5-6: GPIO2 on Rev 1, GPIO10 on Carrier LV).
+ * AutoTempSensor tries MAX31865 SPI first, then DS18B20 1-Wire, and re-scans every 2 s on hot-swap. */
+EspDs18b20 owProbe({ .pin = MAX31865_CS_PIN, .label = "DS18B20" });
+hal::TempSensor * probeCandidates[] = { &rtdProbe, &owProbe };
+AutoTempSensor autoProbe(probeCandidates, 2, { .rescan_ms = 2000, .startup_timeout_ms = 2500 });
+FilteredTempSensor filteredProbe(autoProbe, { .alpha = 0.20f, .use_median3 = true });
 hal::TempSensor & sensor = filteredProbe;
 hal::DigitalOut & heatOut = heatRelay;
 hal::DigitalOut & coolOut = coolRelay;
@@ -137,26 +143,35 @@ OutputGuard guard(&heatOut, &coolOut, ChamberDefaults::guard());
 Controller controller(display, sensor, law, guard, &settings, Controller::Config{});
 
 uint32_t g_last_log_ms = 0;
+int g_last_probe_idx = -2;
 
 void logProbeStatus(uint32_t now)
 {
+#if !BREW_DEMO && BREW_PROBE_MAX31865
+    if(autoProbe.activeIndex() != g_last_probe_idx) {
+        g_last_probe_idx = autoProbe.activeIndex();
+        Serial.printf("[probe] detected: %s (idx=%d)\n", autoProbe.name(), g_last_probe_idx);
+    }
+#endif
     if(now - g_last_log_ms < 2000) return;
     g_last_log_ms = now;
     const hal::TempReading r = sensor.latest();
 #if !BREW_DEMO && BREW_PROBE_MAX31865
     if(r.valid) {
         const float f = r.celsius * 9.0f / 5.0f + 32.0f;
-        const float raw_f = probe.latest().celsius * 9.0f / 5.0f + 32.0f;
-        Serial.printf("[probe] %s: %.2f C (%.2f F)  [raw=%.2f F R=%.2f ohm adc=%u]\n",
-                      sensor.name(), r.celsius, f, raw_f, probe.lastResistanceOhm(), probe.lastRaw());
+        const float raw_f = autoProbe.latest().celsius * 9.0f / 5.0f + 32.0f;
+        if(autoProbe.activeIndex() == 0) {
+            Serial.printf("[probe] %s: %.2f C (%.2f F)  [raw=%.2f F R=%.2f ohm adc=%u]\n",
+                          sensor.name(), r.celsius, f, raw_f, rtdProbe.lastResistanceOhm(), rtdProbe.lastRaw());
+        }
+        else {
+            Serial.printf("[probe] %s: %.2f C (%.2f F)  [raw=%.2f F]\n",
+                          sensor.name(), r.celsius, f, raw_f);
+        }
     }
     else {
-        uint8_t tx[9] = { 0x00 };
-        uint8_t rx[9] = {};
-        const bool ok = probeSpi.transfer(tx, rx, sizeof(tx));
-        Serial.printf("[probe] %s: INVALID  fault=0x%02X  raw=%u  regs(%s)=%02X %02X %02X %02X %02X %02X %02X %02X\n",
-                      sensor.name(), probe.lastFault(), probe.lastRaw(), ok ? "ok" : "err",
-                      rx[1], rx[2], rx[3], rx[4], rx[5], rx[6], rx[7], rx[8]);
+        Serial.printf("[probe] %s: INVALID (scanning SPI/1-Wire on CS/DATA=GPIO%d...)\n",
+                      sensor.name(), MAX31865_CS_PIN);
     }
 #else
     if(r.valid) {
@@ -179,11 +194,11 @@ void setup()
     settings.begin();
     if(!uartLink.begin()) Serial.println("UART link init failed");
 #if !BREW_DEMO && BREW_PROBE_MAX31865
-    Serial.printf("Probe: MAX31865 (%d-wire, Rref=%.0f, R0=%.0f) CS=%d SCK=%d MOSI=%d MISO=%d\n",
-                  MAX31865_WIRES, MAX31865_RREF_OHM, MAX31865_R0_OHM,
+    Serial.printf("Probe: Unified 6-pin AUTO (MAX31865 SPI / DS18B20 1-Wire) CS/DATA=%d SCK=%d MOSI=%d MISO=%d\n",
                   MAX31865_CS_PIN, MAX31865_SCK_PIN, MAX31865_MOSI_PIN, MAX31865_MISO_PIN);
     const bool probe_ok = filteredProbe.begin();
-    Serial.printf("  MAX31865 init: %s\n", probe_ok ? "OK" : "FAIL (no SPI response)");
+    g_last_probe_idx = autoProbe.activeIndex();
+    Serial.printf("  Initial probe detect: %s (%s)\n", probe_ok ? "OK" : "NONE", autoProbe.name());
 #elif !BREW_DEMO
     Serial.printf("Probe: DS18B20 on GPIO%d\n", PROBE_PIN);
 #else

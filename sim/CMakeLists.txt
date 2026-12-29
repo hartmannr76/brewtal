@@ -138,7 +138,7 @@ target_compile_options(brew_app PRIVATE ${BREW_WARN})
 # ---- test harness: firmware display + controller on simulated hardware (sim/harness) ----
 add_library(brew_harness STATIC harness/harness.cpp)
 target_include_directories(brew_harness PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/harness)
-target_link_libraries(brew_harness PUBLIC brew_app brew_network)
+target_link_libraries(brew_harness PUBLIC brew_app brew_drivers brew_network)
 target_compile_options(brew_harness PRIVATE ${BREW_WARN})
 
 if(EMSCRIPTEN)

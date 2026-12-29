@@ -20,6 +20,7 @@
 #include "brew/app/ui_bridge.h"
 #include "brew/control.h"
 #include "brew/controller.h"
+#include "brew/drivers/chips/auto_temp_sensor.h"
 #include "brew/fake_plant.h"
 #include "brew/input.h"
 #include "brew/link.h"
@@ -87,6 +88,7 @@ public:
      *  Takes effect immediately; the beer keeps its current temperature. */
     void setPlant(const FakePlant::Config & cfg);
     const FakePlant::Config & plant() const { return plant_cfg_; }
+    void setProbeHardware(int hw);   // SimProbe::Hardware (0=unplugged, 1=MAX31865, 2=DS18B20)
     void setProbeFault(int fault);   // SimProbe::Fault
     void setNoiseC(float c);
     void setOffsetC(float c);
@@ -188,6 +190,10 @@ private:
     FakePlant::Config plant_cfg_;
     FakePlant plant_;
     SimProbe probe_{ plant_ };
+    SimCandidateProbe sim_rtd_{ probe_, SimProbe::Hardware::Max31865, "MAX31865", 500 };
+    SimCandidateProbe sim_ow_{ probe_, SimProbe::Hardware::Ds18b20, "DS18B20", 800 };
+    hal::TempSensor * probe_candidates_[2] = { &sim_rtd_, &sim_ow_ };
+    drivers::AutoTempSensor auto_probe_{ probe_candidates_, 2, drivers::AutoTempSensor::Config{} };
     SimRelay heat_{ sim_ms_ }, cool_{ sim_ms_ };
     MemSettings settings_;
     ControllerSetup setup_;
@@ -200,6 +206,7 @@ private:
     /* change tracking for the log */
     Action last_action_ = Action::Idle;
     bool last_valid_ = true;
+    uint32_t last_probe_transitions_ = 0;
 
     std::deque<std::string> log_;
 };

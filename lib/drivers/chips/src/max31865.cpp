@@ -112,6 +112,7 @@ bool Max31865::begin()
     started_ = false;
     errors_ = 0;
     last_fault_ = 0;
+    reading_.valid = false;
     return true;
 }
 

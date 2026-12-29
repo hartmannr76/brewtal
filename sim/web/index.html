@@ -178,6 +178,14 @@
         </div>
         <label class="switch-row"><input type="checkbox" class="switch" id="physics" checked> Physics: heating and cooling move the beer</label>
         <div class="field">
+          <label>Connected probe <span class="probe-det" id="probe-det">Scanning…</span></label>
+          <div class="seg seg-fill" id="probe-hw" role="group" aria-label="Connected probe hardware">
+            <button data-hw="0">None</button>
+            <button data-hw="1" class="on">PT100 · SPI</button>
+            <button data-hw="2">DS18B20 · 1W</button>
+          </div>
+        </div>
+        <div class="field">
           <label>Probe fault</label>
           <div class="seg seg-fill" id="fault">
             <button data-f="0" class="on">None</button>

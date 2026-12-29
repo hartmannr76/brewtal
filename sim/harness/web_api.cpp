@@ -73,6 +73,7 @@ BD_API void bd_plant(float volume_l, float ambient_c, float loss_w_per_k, float 
     c.yeast_w = yeast_w;   // negative is allowed: e.g. evaporative losses
     H->setPlant(c);
 }
+BD_API void bd_set_probe_hw(int hw) { H->setProbeHardware(hw); }
 BD_API void bd_set_fault(int f) { H->setProbeFault(f); }
 BD_API void bd_set_noise(float c) { H->setNoiseC(c); }
 BD_API void bd_set_offset(float c) { H->setOffsetC(c); }

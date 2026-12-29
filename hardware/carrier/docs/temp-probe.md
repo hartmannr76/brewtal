@@ -46,6 +46,8 @@ RTD− has no wire of its own: the "2/3 Wire" jumper ties it to F−.
 
 ## MAX31865 header to the carrier
 
+![Rev 1 Temp Probe Wiring Reference](wiring/temp-probes-v1.png)
+
 The module's header, from the VIN end: VIN, GND, 3V3, CLK, SDO, SDI, CS, RDY.
 
 The carrier has no SPI port, so the SPI signals go to spare pins and the ESP32-S3's GPIO matrix routes the SPI

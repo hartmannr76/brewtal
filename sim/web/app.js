@@ -33,7 +33,7 @@ createBrewDial().then((M) => {
     size: M._bd_size, start: M._bd_start, frame: M._bd_frame, rgba: M._bd_rgba, frames: M._bd_frame_count,
     turn: M._bd_turn, counts: M._bd_counts, button: M._bd_button, click: M._bd_click, touch: M._bd_touch,
     beer: M._bd_set_beer_c, physics: M._bd_set_physics, plant: M._bd_plant,
-    fault: M._bd_set_fault, noise: M._bd_set_noise, offset: M._bd_set_offset,
+    probeHw: M._bd_set_probe_hw, fault: M._bd_set_fault, noise: M._bd_set_noise, offset: M._bd_set_offset,
     speed: M._bd_set_speed, reboot: M._bd_reboot, factory: M._bd_factory_reset, setup: M._bd_setup,
     split: M._bd_set_split, link: M._bd_link, key: M._bd_key, layout: M._bd_layout, graphStyle: M._bd_graph_style,
     status: () => JSON.parse(M.UTF8ToString(M._bd_status())),
@@ -346,6 +346,7 @@ createBrewDial().then((M) => {
   pushPlant();
   $('noise').onchange = (e) => api.noise(dF(+e.target.value));
   $('offset').onchange = (e) => api.offset(dF(+e.target.value));
+  segment('probe-hw', 'hw', (v) => api.probeHw(+v));
   segment('fault', 'f', (v) => api.fault(+v));
 
   /* ------------------------------------------------------------ controller setup */
@@ -424,7 +425,13 @@ createBrewDial().then((M) => {
     a.className = 'pill ' + (s.state.paused ? 'paused' : ACT[s.state.action]);
     setText($('s-extra'),
       `${s.state.mode ? 'Cold crash' : 'Ferment'} mode  ·  ferment ${fmtF(s.state.sp[0])}  ·  crash ${fmtF(s.state.sp[1])}  ·  ` +
+      `probe ${s.probe.detected === 'none' ? 'scanning' : s.probe.detected}  ·  ` +
       `units ${s.state.celsius ? '°C' : '°F'}  ·  boot ${s.boots}  ·  ${s.commits} settings writes`);
+
+    const det = $('probe-det');
+    const hasProbe = s.probe.detected && s.probe.detected !== 'none';
+    setText(det, hasProbe ? `Detected: ${s.probe.detected}` : 'Scanning…');
+    det.classList.toggle('locked', !!hasProbe);
 
     for (const k of ['heat', 'cool']) {
       const r = s.relays[k];
@@ -530,8 +537,8 @@ createBrewDial().then((M) => {
       ts.textContent = m ? m[1] : '';
       msg.textContent = m ? m[2] : line;
       li.append(ts, msg);
-      if (line.includes('UI -> controller')) li.className = 'cmd';
-      else if (/INVALID|fault: (?!none)|unplugged/.test(line)) li.className = 'warn';
+      if (line.includes('UI -> controller') || line.includes('Auto-detect: locked')) li.className = 'cmd';
+      else if (/INVALID|fault: (?!none)|unplugged|Auto-detect: no probe/.test(line)) li.className = 'warn';
       else if (isAct) li.className = 'act' + (/heat/i.test(line) ? ' heat' : /cool/i.test(line) ? ' cool' : '');
       logEl.appendChild(li);
       added = true;

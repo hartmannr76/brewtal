@@ -1,4 +1,5 @@
 /* Portable chip drivers against fake I2C / SPI buses. */
+#include "brew/drivers/chips/auto_temp_sensor.h"
 #include "brew/drivers/chips/cst8xx.h"
 #include "brew/drivers/chips/cst92xx.h"
 #include "brew/drivers/chips/filtered_temp_sensor.h"
@@ -445,4 +446,108 @@ TEST(filtered_temp_sensor_propagates_invalid_and_reseeds_on_recovery)
     filt.update(1500);
     CHECK(filt.latest().valid);
     CHECK_NEAR(filt.latest().celsius, 22.5f, 1e-5);
+}
+
+namespace {
+
+struct MockHotSwapSensor final : hal::TempSensor {
+    const char * label;
+    bool present = false;
+    bool produce_valid = true;
+    float temp_c = 20.0f;
+    int begin_calls = 0;
+    hal::TempReading r{};
+
+    explicit MockHotSwapSensor(const char * n) : label(n) {}
+
+    bool begin() override
+    {
+        begin_calls++;
+        r.valid = false;
+        return present;
+    }
+    void update(uint32_t now_ms) override
+    {
+        if(present && produce_valid) {
+            r = { temp_c, true, now_ms };
+        }
+        else {
+            r.valid = false;
+        }
+    }
+    hal::TempReading latest() const override { return r; }
+    const char * name() const override { return label; }
+};
+
+}  // namespace
+
+TEST(auto_temp_sensor_detects_and_hotswaps_between_max31865_and_ds18b20)
+{
+    MockHotSwapSensor rtd("MAX31865");
+    MockHotSwapSensor ow("DS18B20");
+    hal::TempSensor * list[] = { &rtd, &ow };
+    AutoTempSensor auto_s(list, 2, { 2000, 2500 });
+
+    /* Start with nothing plugged in -> fail-safe invalid, activeIndex == -1. */
+    CHECK(!auto_s.begin());
+    CHECK_EQ(auto_s.activeIndex(), -1);
+    CHECK(!auto_s.latest().valid);
+
+    /* Plug in MAX31865 at t=1500 (< rescan_ms): still waiting. */
+    rtd.present = true;
+    rtd.temp_c = 18.5f;
+    auto_s.update(1500);
+    CHECK_EQ(auto_s.activeIndex(), -1);
+
+    /* At t=2000: rescan detects MAX31865 and immediately collects reading. */
+    auto_s.update(2000);
+    CHECK_EQ(auto_s.activeIndex(), 0);
+    CHECK(auto_s.latest().valid);
+    CHECK_NEAR(auto_s.latest().celsius, 18.5f, 1e-5);
+
+    /* Hot-unplug MAX31865 at t=2500 -> immediately drops to fail-safe invalid. */
+    rtd.present = false;
+    auto_s.update(2500);
+    CHECK_EQ(auto_s.activeIndex(), -1);
+    CHECK(!auto_s.latest().valid);
+
+    /* Plug DS18B20 into the shared CS/DATA pin; next rescan (t=4500) picks it up. */
+    ow.present = true;
+    ow.temp_c = 21.25f;
+    auto_s.update(4500);
+    CHECK_EQ(auto_s.activeIndex(), 1);
+    CHECK(auto_s.latest().valid);
+    CHECK_NEAR(auto_s.latest().celsius, 21.25f, 1e-5);
+
+    /* Swap back to MAX31865: unplug DS18B20 at t=5000, plug MAX31865, rescan at t=7000. */
+    ow.present = false;
+    auto_s.update(5000);
+    CHECK_EQ(auto_s.activeIndex(), -1);
+    rtd.present = true;
+    rtd.temp_c = 19.0f;
+    auto_s.update(7000);
+    CHECK_EQ(auto_s.activeIndex(), 0);
+    CHECK(auto_s.latest().valid);
+    CHECK_NEAR(auto_s.latest().celsius, 19.0f, 1e-5);
+}
+
+TEST(auto_temp_sensor_times_out_if_detected_sensor_never_produces_valid_reading)
+{
+    MockHotSwapSensor rtd("MAX31865");
+    MockHotSwapSensor ow("DS18B20");
+    rtd.present = true;
+    rtd.produce_valid = false;   // e.g. MAX31865 breakout plugged in, PT100 probe cable open
+    hal::TempSensor * list[] = { &rtd, &ow };
+    AutoTempSensor auto_s(list, 2, { 2000, 2500 });
+
+    CHECK(auto_s.begin());
+    CHECK_EQ(auto_s.activeIndex(), 0);
+    auto_s.update(1000);
+    CHECK_EQ(auto_s.activeIndex(), 0);
+    CHECK(!auto_s.latest().valid);
+
+    /* After startup_timeout_ms (2500 ms), drops active so periodic re-scans can pick up another probe. */
+    auto_s.update(2500);
+    CHECK_EQ(auto_s.activeIndex(), -1);
+    CHECK(!auto_s.latest().valid);
 }
