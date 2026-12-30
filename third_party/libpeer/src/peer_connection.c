@@ -410,7 +410,7 @@ void peer_connection_set_remote_description(PeerConnection* pc, const char* sdp,
       role = DTLS_SRTP_ROLE_CLIENT;
     }
 
-    if (strstr(buf, "a=fingerprint")) {
+    if (line_len > 22 && strncmp(buf, "a=fingerprint:sha-256 ", 22) == 0) {
       const char* fingerprint = buf + 22;
       size_t fingerprint_len = strlen(fingerprint);
 
@@ -421,7 +421,8 @@ void peer_connection_set_remote_description(PeerConnection* pc, const char* sdp,
       memcpy(pc->remote_fingerprint, fingerprint, fingerprint_len + 1);
     }
 
-    if (strstr(buf, "a=ice-ufrag") &&
+    if (line_len > strlen("a=ice-ufrag:") &&
+        strncmp(buf, "a=ice-ufrag:", strlen("a=ice-ufrag:")) == 0 &&
         strlen(agent->remote_ufrag) != 0 &&
         (strncmp(buf + strlen("a=ice-ufrag:"), agent->remote_ufrag, strlen(agent->remote_ufrag)) == 0)) {
       is_update = 1;

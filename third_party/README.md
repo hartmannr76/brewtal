@@ -31,8 +31,10 @@ GCM backends omitted).
   (upstream seeded it later inside `dtls_srtp_selfsign_cert()`, failing with `-0x0020` in server
   role); accept DTLS alert records (`0x15`) in `dtls_srtp_probe()` so `close_notify` is decoded.
 - `libpeer/src/peer_connection.c`: clamp SDP line length in `peer_connection_set_remote_description()`
-  to `sizeof(buf) - 1` to prevent stack overflow on long lines; transition to
-  `PEER_CONNECTION_CLOSED` when `dtls_srtp_read()` returns `MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY`.
+  to `sizeof(buf) - 1` to prevent stack overflow on long lines and validate prefix/length on
+  `a=fingerprint:sha-256 ` and `a=ice-ufrag:` to prevent out-of-bounds stack reads on short lines;
+  transition to `PEER_CONNECTION_CLOSED` when `dtls_srtp_read()` returns
+  `MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY`.
 - `libpeer/src/peer_signaling.c`: zero `g_ps` at the start of `peer_signaling_connect()` and
   validate URL/path parsing; use `cJSON_ParseWithLength(msg, size)` on MQTT payloads; fix upstream
   `!item && !cJSON_Is...` boolean typos to `!item || !cJSON_Is...` to prevent NULL dereference on

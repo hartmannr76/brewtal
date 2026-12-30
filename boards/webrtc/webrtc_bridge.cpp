@@ -43,7 +43,7 @@ constexpr const char * kKeyPass = "wifi_pass";
 constexpr uint32_t kStackBytes = 16384;
 constexpr size_t kMaxSsidLen = 32;
 constexpr size_t kMaxPassLen = 64;
-constexpr size_t kSerialRxCap = 256;
+constexpr size_t kSerialRxCap = 512;
 
 constexpr uint32_t kWifiJoinTimeoutMs = 15000;
 constexpr uint32_t kWifiRetryMs = 15000;
@@ -85,6 +85,7 @@ bool s_was_wifi_up = false;
 char s_rx[kSerialRxCap] = {};
 size_t s_rx_len = 0;
 bool s_rx_overflow = false;
+bool s_rx_seen_nonws = false;
 bool s_rx_started_json = false;
 
 uint32_t ms() { return static_cast<uint32_t>(esp_timer_get_time() / 1000); }
@@ -228,7 +229,10 @@ void onMessage(char * msg, size_t len, void *, uint16_t sid)
         const float f = static_cast<float>(sp->valuedouble);
         if(f >= 30.0f && f <= 80.0f) {
             State cur;
-            const Mode mode = (s_port->snapshot(cur) && cur.mode == Mode::Crash) ? Mode::Crash : Mode::Ferment;
+            /* Advance s_state_seen before injecting so pollState() in the main loop only fires
+             * after Controller::tick() publishes the post-command State. */
+            const bool have = s_port->pollState(cur, s_state_seen) || s_port->snapshot(cur);
+            const Mode mode = (have && cur.mode == Mode::Crash) ? Mode::Crash : Mode::Ferment;
             s_port->inject(Command::setSetpoint(mode, f_to_c(f)));
             s_push_on_change = true;
             WLOG("phone: target %.1f F", f);
@@ -354,11 +358,22 @@ const char * connectWifiBlocking(const char * ssid, const char * pass)
             logRam("Wi-Fi up");
             return nullptr;
         }
-        if(l == hal::WifiLink::WrongPassword) return "wrong_password";
-        if(l == hal::WifiLink::NotFound)      return "not_found";
-        if(l == hal::WifiLink::Failed)        return "failed";
+        if(l == hal::WifiLink::WrongPassword) {
+            s_wifi_join_since = 0;
+            return "wrong_password";
+        }
+        if(l == hal::WifiLink::NotFound) {
+            s_wifi_join_since = 0;
+            return "not_found";
+        }
+        if(l == hal::WifiLink::Failed) {
+            s_wifi_join_since = 0;
+            return "failed";
+        }
         vTaskDelay(pdMS_TO_TICKS(100));
     }
+    s_wifi.disconnect();
+    s_wifi_join_since = 0;
     return "timeout";
 }
 
@@ -548,10 +563,14 @@ void pollSerial()
             }
             s_rx_len = 0;
             s_rx_overflow = false;
+            s_rx_seen_nonws = false;
             s_rx_started_json = false;
         }
         else if(!s_rx_overflow) {
-            if(s_rx_len == 0 && ch == '{') s_rx_started_json = true;
+            if(!s_rx_seen_nonws && ch != ' ' && ch != '\t') {
+                s_rx_seen_nonws = true;
+                s_rx_started_json = (ch == '{');
+            }
             if(s_rx_len + 1 < sizeof(s_rx)) {
                 s_rx[s_rx_len++] = static_cast<char>(ch);
             }
@@ -654,7 +673,6 @@ void webrtcTask(void *)
 
         /* Watchdogs for abandoned handshakes and silently-vanished peers (PWA pings every 5 s). */
         if(pcst == PEER_CONNECTION_CHECKING && s_checking_since && now - s_checking_since >= kCheckingTimeoutMs) {
-            s_need_reset = true;
             resetPeerAndSignaling("handshake timeout");
         }
         else if(s_open && s_last_rx_ms && now - s_last_rx_ms >= kPeerIdleTimeoutMs) {

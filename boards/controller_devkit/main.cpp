@@ -194,13 +194,16 @@ void setup()
      * namespace (single-threaded before tasks start, leaving "brewdial" untouched). */
     int32_t migrated = 0;
     if(!wifiSettings.getI32("wifi_mig", migrated)) {
-        char ssid[33] = {};
-        if(settings.getStr("wifi_ssid", ssid, sizeof(ssid)) && ssid[0]) {
-            char pass[65] = {};
-            settings.getStr("wifi_pass", pass, sizeof(pass));
-            wifiSettings.setStr("wifi_ssid", ssid);
-            wifiSettings.setStr("wifi_pass", pass);
-            std::memset(pass, 0, sizeof(pass));
+        char existing[33] = {};
+        if(!wifiSettings.getStr("wifi_ssid", existing, sizeof(existing)) || !existing[0]) {
+            char ssid[33] = {};
+            if(settings.getStr("wifi_ssid", ssid, sizeof(ssid)) && ssid[0]) {
+                char pass[65] = {};
+                settings.getStr("wifi_pass", pass, sizeof(pass));
+                wifiSettings.setStr("wifi_ssid", ssid);
+                wifiSettings.setStr("wifi_pass", pass);
+                std::memset(pass, 0, sizeof(pass));
+            }
         }
         wifiSettings.setI32("wifi_mig", 1);
         wifiSettings.commit();
