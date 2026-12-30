@@ -39,6 +39,9 @@ GCM backends omitted).
   validate URL/path parsing; use `cJSON_ParseWithLength(msg, size)` on MQTT payloads; fix upstream
   `!item && !cJSON_Is...` boolean typos to `!item || !cJSON_Is...` to prevent NULL dereference on
   malformed JSON-RPC messages.
+- `libpeer/src/sctp.c`: flush `SCTP_SACK` and `SCTP_COOKIE_ACK` before invoking `sctp->onmessage()`
+  and `sctp->onopen()` so synchronous replies calling `sctp_outgoing_data()` do not overwrite the
+  pending control reply in the shared `sctp->buf` (which previously caused SCTP RTO retransmits).
 
 What was added: the two `library.json` manifests, `libsrtp/config/config.h` (replaces CMake's
 generated header), and the shim headers in each `export/` directory.

@@ -94,6 +94,17 @@ static int sctp_outgoing_data_cb(void* userdata, void* buf, size_t len, uint8_t 
 }
 
 #if !CONFIG_USE_USRSCTP
+static void sctp_flush_reply(Sctp* sctp, size_t length) {
+  SctpPacket* out_packet = (SctpPacket*)sctp->buf;
+  out_packet->header.source_port = htons(sctp->local_port);
+  out_packet->header.destination_port = htons(sctp->remote_port);
+  out_packet->header.verification_tag = sctp->verification_tag;
+  out_packet->header.checksum = 0x00;
+  length = (4 * ((length + 3) / 4));
+  out_packet->header.checksum = sctp_get_checksum(sctp, sctp->buf, length);
+  dtls_srtp_write(sctp->dtls_srtp, sctp->buf, length);
+}
+
 static int sctp_next_stream_sequence(Sctp* sctp, uint16_t sid, uint16_t* sequence) {
   int i;
 
@@ -277,6 +288,7 @@ void sctp_incoming_data(Sctp* sctp, char* buf, size_t len) {
   // prepare outgoing packet
   memset(sctp->buf, 0, sizeof(sctp->buf));
   while (pos + sizeof(SctpChunkCommon) <= len) {
+    length = 0;
     chunk_common = (SctpChunkCommon*)(buf + pos);
     chunk_len = ntohs(chunk_common->length);
     if (chunk_len < sizeof(SctpChunkCommon) || pos + chunk_len > len) {
@@ -325,6 +337,10 @@ void sctp_incoming_data(Sctp* sctp, char* buf, size_t len) {
           length += ntohs(data_chunk->length);
         } else if (ppid == DATA_CHANNEL_PPID_DOMSTRING ||
                    ppid == DATA_CHANNEL_PPID_BINARY) {
+          /* Send SACK before invoking onmessage(): callbacks that reply synchronously call
+           * sctp_outgoing_data(), which reuses sctp->buf and would clobber an unsent SACK. */
+          sctp_flush_reply(sctp, length);
+          length = 0;
           if (sctp->onmessage) {
             sctp->onmessage((char*)data_chunk->data, payload_len,
                             sctp->userdata, sid);
@@ -440,6 +456,9 @@ void sctp_incoming_data(Sctp* sctp, char* buf, size_t len) {
         common->length = htons(4);
         length = ntohs(common->length) + sizeof(SctpHeader);
         pos = len;  // Do not handle other msg
+        /* Send COOKIE_ACK before onopen() so callbacks reusing sctp->buf cannot clobber it. */
+        sctp_flush_reply(sctp, length);
+        length = 0;
         if (!sctp->connected) {
           sctp->connected = 1;
           if (sctp->onopen) {
@@ -468,17 +487,8 @@ void sctp_incoming_data(Sctp* sctp, char* buf, size_t len) {
         break;
     }
 
-    out_packet->header.source_port = htons(sctp->local_port);
-    out_packet->header.destination_port = htons(sctp->remote_port);
-    out_packet->header.verification_tag = sctp->verification_tag;
-    out_packet->header.checksum = 0x00;
-
     if (length > 0) {
-      // padding 4
-      length = (4 * ((length + 3) / 4));
-      out_packet->header.checksum = sctp_get_checksum(sctp, sctp->buf, length);
-      dtls_srtp_write(sctp->dtls_srtp, sctp->buf, length);
-      // sctp_outgoing_data_cb(sctp, sctp->buf, SCTP_MTU, 0, 0);
+      sctp_flush_reply(sctp, length);
     }
     pos += 4 * ((chunk_len + 3) / 4);
   }
