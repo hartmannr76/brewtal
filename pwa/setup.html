@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0b0e11">
+  <title>BrewDial USB Setup</title>
+  <link rel="icon" href="./icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="./icon-192.png">
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body data-vs="cool">
+  <div class="setup-shell stack">
+    <header class="row between">
+      <div>
+        <p class="eyebrow">BrewDial</p>
+        <h1>USB Setup &amp; QR Pairing</h1>
+      </div>
+      <div class="row">
+        <span id="connPill" class="pill" role="status" aria-live="polite">
+          <span class="dot" aria-hidden="true"></span>
+          <span id="connText">USB disconnected</span>
+        </span>
+        <a href="./" class="link-btn btn-ghost btn-sm">Open App →</a>
+      </div>
+    </header>
+
+    <main class="stack">
+      <section id="cardConnect" class="card stack" aria-label="Connect over USB">
+        <h2>1. Plug in your BrewDial control board</h2>
+        <p class="mute">Wi-Fi credentials travel strictly over the USB cable — no open hotspot or plaintext HTTP form. Works in desktop Chrome or Edge.</p>
+        <div class="row" style="margin-top: 6px;">
+          <button type="button" id="btnConnect" class="btn-primary">Connect Board over USB</button>
+          <button type="button" id="btnConnectAny" class="btn-ghost btn-sm">Show all serial ports</button>
+        </div>
+        <p id="connectErr" class="err hidden" role="alert"></p>
+      </section>
+
+      <section id="cardFlash" class="card stack hidden" aria-label="Board firmware check">
+        <h2>BrewDial firmware not detected</h2>
+        <p class="mute">This USB serial port did not reply to the BrewDial <span class="mono">@BD</span> probe. Flash BrewDial firmware first (or press RESET on the board), then click Recheck.</p>
+        <div class="row">
+          <button type="button" id="btnRecheck" class="btn-primary">Recheck Board</button>
+          <button type="button" id="btnDiscA" class="btn-ghost">Disconnect</button>
+        </div>
+      </section>
+
+      <section id="cardWifi" class="card stack hidden" aria-label="Configure board Wi-Fi">
+        <div class="row between">
+          <div>
+            <h2>2. Connect <span id="wifiId" class="mono"></span> to Wi-Fi</h2>
+            <p class="mute">Pick a 2.4 GHz network or type its name below.</p>
+          </div>
+          <button type="button" id="btnScan" class="btn-ghost btn-sm">Rescan</button>
+        </div>
+        <p id="scanStatus" class="mute">Scanning…</p>
+        <div id="netList" class="nets hidden"></div>
+
+        <form id="wifiForm" class="stack">
+          <div>
+            <label for="inSsid">Wi-Fi network (SSID)</label>
+            <input id="inSsid" type="text" required autocomplete="off" spellcheck="false" placeholder="Your 2.4 GHz Wi-Fi">
+            <label for="inPass">Wi-Fi password</label>
+            <input id="inPass" type="password" autocomplete="off" placeholder="Password (leave blank for open network)">
+          </div>
+          <p id="wifiErr" class="err hidden" role="alert"></p>
+          <div class="row">
+            <button type="submit" id="btnSaveWifi" class="btn-primary">Save &amp; Join Wi-Fi over USB</button>
+            <button type="button" id="btnBackReady" class="btn-ghost hidden">Back</button>
+            <button type="button" id="btnDiscB" class="btn-ghost">Disconnect</button>
+          </div>
+        </form>
+      </section>
+
+      <section id="cardReady" class="card stack hidden" aria-label="Board ready to pair">
+        <h2>Board online — scan to pair your phone</h2>
+        <p class="mute">Point your phone camera at this QR code to open BrewDial paired to this board. You can unplug USB once paired.</p>
+
+        <div style="text-align: center; padding: 8px 0;">
+          <div class="qr-wrap">
+            <canvas id="qrCanvas" width="240" height="240" role="img" aria-label="BrewDial pairing QR code"></canvas>
+          </div>
+          <p id="pairUrlPreview" class="mute mono" style="margin-top: 10px; word-break: break-all;"></p>
+        </div>
+
+        <dl id="infoDl" class="kv"></dl>
+
+        <div>
+          <label for="inBase">PWA base URL (advanced)</label>
+          <input id="inBase" type="url" autocomplete="off" spellcheck="false">
+        </div>
+
+        <div class="row">
+          <a id="btnOpenDial" class="link-btn btn-good" href="./">Open Live Dial →</a>
+          <button type="button" id="btnChangeWifi" class="btn-ghost">Change Wi-Fi</button>
+          <button type="button" id="btnForget" class="btn-danger">Forget Wi-Fi</button>
+          <button type="button" id="btnDiscC" class="btn-ghost">Disconnect</button>
+        </div>
+      </section>
+
+      <details class="card">
+        <summary>USB serial log</summary>
+        <pre class="log" role="region" aria-label="USB serial log" tabindex="0"><code id="serLog"></code></pre>
+      </details>
+    </main>
+  </div>
+
+  <script type="module" src="./js/setup.js"></script>
+</body>
+</html>

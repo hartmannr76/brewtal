@@ -39,6 +39,7 @@ jobs:
               - 'boards/**'
               - 'config/**'
               - 'proto/**'
+              - 'pwa/**'
               - 'sim/**'
               - 'test/**'
               - 'tools/**'
@@ -81,6 +82,27 @@ jobs:
 
       - name: Rules check
         run: python tools/check_rules.py
+
+      - name: PWA check
+        run: |
+          node -e "
+            const fs = require('fs'), path = require('path');
+            const m = JSON.parse(fs.readFileSync('pwa/manifest.json', 'utf8'));
+            for (const icon of m.icons || []) {
+              const p = path.join('pwa', icon.src);
+              if (!fs.existsSync(p)) throw new Error('Missing manifest icon: ' + p);
+            }
+            const sw = fs.readFileSync('pwa/sw.js', 'utf8');
+            const match = sw.match(/const ASSETS = \[([\s\S]*?)\];/);
+            if (!match) throw new Error('Missing ASSETS list in pwa/sw.js');
+            for (const [, rel] of match[1].matchAll(/'([^']+)'/g)) {
+              if (rel === './') continue;
+              const p = path.join('pwa', rel);
+              if (!fs.existsSync(p)) throw new Error('Missing SW asset: ' + p);
+            }
+          "
+          node --check pwa/sw.js
+          for f in pwa/js/*.js; do node --check "$f"; done
 
       - name: Configure
         run: emcmake cmake -S sim -B sim/build-web-480 -G Ninja -DCMAKE_BUILD_TYPE=Release -DBREW_DISP_SIZE=480
@@ -139,10 +161,17 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+      - name: PWA E2E test
+        env:
+          NODE_PATH: /tmp/pw/node_modules
+        run: node test/pwa_e2e.mjs pwa
+
       - name: Collect the page
         run: |
-          mkdir -p site
+          mkdir -p site/app
           cp sim/build-web-480/web/{index.html,app.js,style.css,brew_web.js} site/
+          cp -r pwa/. site/app/
+          rm -f site/app/README.md
           touch site/.nojekyll
 
       - uses: actions/upload-pages-artifact@v3
