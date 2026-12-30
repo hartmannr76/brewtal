@@ -47,7 +47,9 @@ FOOTPRINTS = {
     "U1": ("ESP32-S3-DevKitC-1, rows 25.4 mm apart", devkit(), 1.0),
     "J1": ("JST-XH 1x4 (2.50 mm pitch, HV_LINK)", {str(i + 1): (2.50 * i, 0.0) for i in range(4)}, 0.9),
     "J2": ("JST-PH 1x4 (2.00 mm pitch, HEAD)", {str(i + 1): (2.00 * i, 0.0) for i in range(4)}, 0.7),
-    "J5": ("JST-PH 1x6 (2.00 mm pitch, unified PROBE: SPI/1-Wire/ADC/I2C)", {str(i + 1): (2.00 * i, 0.0) for i in range(6)}, 0.7),
+    "J3": ("PinHeader 2x6 (2.54 mm pitch, AUX)", {str(2 * r + 1): (0.0, 2.54 * r) for r in range(6)} | {str(2 * r + 2): (2.54, 2.54 * r) for r in range(6)}, 0.9),
+    "J5": ("JST-PH 1x6 (2.00 mm pitch, PROBE 1: SPI/1-Wire/ADC/I2C)", {str(i + 1): (2.00 * i, 0.0) for i in range(6)}, 0.7),
+    "J6": ("JST-PH 1x6 (2.00 mm pitch, PROBE 2: SPI/I2C/1-Wire/ADC)", {str(i + 1): (2.00 * i, 0.0) for i in range(6)}, 0.7),
 }
 
 ANTENNA = [(0.7, -12.0, 24.7, -1.12), (1.7, -1.12, 23.64, 3.88)]

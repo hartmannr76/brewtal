@@ -4,7 +4,7 @@
 
 Writes exports/fab/jlc-bom.csv and exports/fab/jlc-cpl.csv.
 Check the placement preview on JLCPCB upload: verify pin-1 orientation on U3 (SOT-23-6),
-U4 (SOT-583-8), U5 (SOT-23-5), J6 (JST-SH), and J10 (USB4105).
+U4 (SOT-583-8), U5 (SOT-23-5), and J10 (USB4105).
 """
 import csv
 import os
@@ -15,11 +15,10 @@ import pcbnew
 # Reference -> (LCSC part, JLCPCB library tier)
 LCSC = {
     "C1":   ("C49678",   "basic"),     # 100nF 0805 X7R 50V, Yageo
-    "C2":   ("C12885",   "basic"),     # 22uF 1206 X5R 25V (buck VIN bulk)
-    "C3":   ("C12885",   "basic"),     # 22uF 1206 X5R 25V (buck VOUT bulk)
+    "C2":   ("C12891",   "basic"),     # 22uF 1206 X5R 25V, Samsung CL31A226KAHNNNE (buck VIN bulk)
+    "C3":   ("C12891",   "basic"),     # 22uF 1206 X5R 25V, Samsung CL31A226KAHNNNE (buck VOUT bulk)
     "C4":   ("C49678",   "basic"),     # 100nF 0805 X7R 50V (buck VBST bootstrap)
     "C5":   ("C96123",   "basic"),     # 47uF 1206 X5R 10V, Samsung CL31A476MPHNNNE (J2 head bulk)
-    "J6":   ("C160404",  "extended"),  # JST SM04B-SRSS-TB(LF)(SN) Qwiic 4-pin
     "J10":  ("C3020560", "extended"),  # GCT USB4105-GF-A USB-C 16P receptacle
     "L1":   ("C354574",  "extended"),  # 4.7uH 4018 shielded power inductor (CKCS4018-4.7uH/M, 2.5A+)
     "LED1": ("C2297",    "basic"),     # Green 0805 (+5V power indicator)
@@ -28,6 +27,15 @@ LCSC = {
     "U3":   ("C90061",   "extended"),  # TI TPS562201DDCR / TPS562200DDCR SOT-23-6 2A sync buck
     "U4":   ("C3235557", "extended"),  # TI TPS2116DRLR SOT-583-8 priority ideal-diode power MUX
     "U5":   ("C3001659", "extended"),  # Diodes Inc. AP22804AW5-7 SOT-23-5 50mOhm eFuse w/ active RCB
+}
+
+# Verified JLCPCB pick-and-place corrections (dx_mm, dy_mm, drot_deg) relative to KiCad footprint origin/rotation.
+# Verified visually in JLCPCB PCBA Viewer 2D/3D (2026-12-29).
+CPL_OFFSET = {
+    "J10": (-1.15, 0.0,   0.0),  # KiCad USB4105 origin is +1.15 mm right of EasyEDA/JLC C3020560 center
+    "U3":  ( 0.0,  0.0, 180.0),  # SOT-23-6: JLC pin-1 is 180 deg from KiCad
+    "U4":  ( 0.0,  0.0, 270.0),  # SOT-583-8: JLC pin-1 is 90 deg CW (-90 / +270) from KiCad
+    "U5":  ( 0.0,  0.0, 270.0),  # SOT-23-5: JLC pin-1 is 90 deg CW (-90 / +270) from KiCad
 }
 
 # 0805 1% UNI-ROYAL resistors (all JLCPCB basic parts)
@@ -60,12 +68,13 @@ def main(path):
         else:
             continue  # bare test pads
         pos = fp.GetPosition()
+        dx, dy, drot = CPL_OFFSET.get(ref, (0.0, 0.0, 0.0))
         rows.append((
             ref,
-            "%.3f" % pcbnew.ToMM(pos.x),
-            "%.3f" % -pcbnew.ToMM(pos.y),
+            "%.3f" % (pcbnew.ToMM(pos.x) + dx),
+            "%.3f" % (-pcbnew.ToMM(pos.y) + dy),
             "Top" if not fp.IsFlipped() else "Bottom",
-            "%.1f" % (fp.GetOrientationDegrees() % 360),
+            "%.1f" % ((fp.GetOrientationDegrees() + drot) % 360),
         ))
         key = (val, fp.GetFPID().GetLibItemName().wx_str(), part)
         groups.setdefault(key, []).append(ref)
