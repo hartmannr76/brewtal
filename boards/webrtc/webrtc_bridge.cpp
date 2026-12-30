@@ -46,7 +46,7 @@ constexpr size_t kMaxPassLen = 64;
 constexpr size_t kSerialRxCap = 512;
 
 constexpr uint32_t kWifiJoinTimeoutMs = 15000;
-constexpr uint32_t kWifiRetryMs = 15000;
+constexpr uint32_t kWifiRetryMs = 5000;
 constexpr uint32_t kScanTimeoutMs = 5000;
 constexpr uint32_t kSignalRetryMs = 5000;
 constexpr uint32_t kCheckingTimeoutMs = 20000;
@@ -91,6 +91,10 @@ bool s_rx_started_json = false;
 uint32_t ms() { return static_cast<uint32_t>(esp_timer_get_time() / 1000); }
 unsigned kb(size_t b) { return static_cast<unsigned>((b + 512) / 1024); }
 bool reached(uint32_t now, uint32_t deadline) { return deadline != 0 && static_cast<int32_t>(now - deadline) >= 0; }
+bool elapsed(uint32_t now, uint32_t since, uint32_t limit)
+{
+    return since != 0 && static_cast<int32_t>(now - since) >= static_cast<int32_t>(limit);
+}
 
 /* Use Serial.printf (not std::printf) so all UART0 output shares HardwareSerial's mutex and
  * never interleaves mid-line with @BD JSON responses or controller probe logs. */
@@ -628,7 +632,7 @@ void webrtcTask(void *)
         }
         else if(!wifi_up && s_ssid[0]) {
             if(link == hal::WifiLink::Connecting) {
-                if(s_wifi_join_since && now - s_wifi_join_since >= kWifiJoinTimeoutMs) {
+                if(elapsed(now, s_wifi_join_since, kWifiJoinTimeoutMs)) {
                     WLOG("Wi-Fi join timed out; retrying in %u s", static_cast<unsigned>(kWifiRetryMs / 1000u));
                     s_wifi.disconnect();
                     s_wifi_join_since = 0;
@@ -671,14 +675,19 @@ void webrtcTask(void *)
 
         if(s_pc) peer_connection_loop(s_pc);
 
+        /* Re-sample time and peer state AFTER peer_connection_loop(): callbacks inside the loop
+         * stamp s_checking_since / s_open_since / s_last_rx_ms with a newer ms() than `now`. */
+        const uint32_t after = ms();
+        const PeerConnectionState pcst_after = s_pc ? peer_connection_get_state(s_pc) : PEER_CONNECTION_CLOSED;
+
         /* Watchdogs for abandoned handshakes and silently-vanished peers (PWA pings every 5 s). */
-        if(pcst == PEER_CONNECTION_CHECKING && s_checking_since && now - s_checking_since >= kCheckingTimeoutMs) {
+        if(pcst_after == PEER_CONNECTION_CHECKING && elapsed(after, s_checking_since, kCheckingTimeoutMs)) {
             resetPeerAndSignaling("handshake timeout");
         }
-        else if(s_open && s_last_rx_ms && now - s_last_rx_ms >= kPeerIdleTimeoutMs) {
+        else if(s_open && elapsed(after, s_last_rx_ms, kPeerIdleTimeoutMs)) {
             resetPeerAndSignaling("peer idle timeout");
         }
-        else if(s_open && s_sid < 0 && s_open_since && now - s_open_since >= kPeerIdleTimeoutMs) {
+        else if(s_open && s_sid < 0 && elapsed(after, s_open_since, kPeerIdleTimeoutMs)) {
             resetPeerAndSignaling("channel open without traffic");
         }
         else if(s_need_reset) {
@@ -690,17 +699,17 @@ void webrtcTask(void *)
             State s;
             if(s_push_on_change && s_port->pollState(s, s_state_seen)) {
                 s_push_on_change = false;
-                last_state = now;
+                last_state = after ? after : 1u;
                 sendState(s);
             }
-            else if(now - last_state >= kStatePeriodMs) {
-                last_state = now;
+            else if(last_state == 0 || elapsed(after, last_state, kStatePeriodMs)) {
+                last_state = after ? after : 1u;
                 if(s_port->snapshot(s)) sendState(s);
             }
         }
 
-        if(now - last_ram >= kRamLogPeriodMs) {
-            last_ram = now;
+        if(last_ram == 0 || elapsed(after, last_ram, kRamLogPeriodMs)) {
+            last_ram = after ? after : 1u;
             logRam(s_open ? "steady (phone on)" : "steady (idle)");
         }
         vTaskDelay(pdMS_TO_TICKS(2));
