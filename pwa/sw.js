@@ -1,4 +1,4 @@
-const CACHE = 'brewdial-pwa-v1';
+const CACHE = 'brewdial-pwa-v2';
 const ASSETS = [
   './',
   './index.html',

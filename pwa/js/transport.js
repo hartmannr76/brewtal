@@ -9,6 +9,22 @@
 
 import { TinyMqtt } from './mqtt.js';
 
+async function hmacSha256Hex(keyStr, msgStr) {
+  if (!globalThis.crypto || !globalThis.crypto.subtle) {
+    throw new Error('WebCrypto subtle API unavailable (HTTPS or localhost required)');
+  }
+  const enc = new TextEncoder();
+  const cryptoKey = await globalThis.crypto.subtle.importKey(
+    'raw',
+    enc.encode(keyStr),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign']
+  );
+  const sig = await globalThis.crypto.subtle.sign('HMAC', cryptoKey, enc.encode(msgStr));
+  return Array.from(new Uint8Array(sig), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
 function waitIce(pc, maxMs) {
   return new Promise((resolve) => {
     if (pc.iceGatheringState === 'complete') return resolve();
@@ -37,8 +53,9 @@ function waitIce(pc, maxMs) {
 }
 
 export class WebRtcTransport {
-  constructor({ boardId, broker, useStun = true, onStatus, onState, onDiag, onLog }) {
+  constructor({ boardId, boardKey = '', broker, useStun = true, onStatus, onState, onDiag, onLog }) {
     this.boardId = boardId;
+    this.boardKey = typeof boardKey === 'string' ? boardKey.trim() : '';
     this.broker = broker;
     this.useStun = useStun;
     this.onStatus = onStatus || (() => {});
@@ -51,9 +68,11 @@ export class WebRtcTransport {
     this.dc = null;
     this.pingTimer = null;
     this.offerTimeout = null;
-    this.rpcId = 1;
+    this.offerRetryTimer = null;
+    this.rpcId = 1 + Math.floor(Math.random() * 0x1fffffff);
     this.tStart = 0;
     this.closed = false;
+    this.authed = false;
     this.answerStarted = false;
     this.answerSent = false;
     this.sigSummary = '';
@@ -61,6 +80,7 @@ export class WebRtcTransport {
 
   async connect() {
     this.closed = false;
+    this.authed = false;
     this.answerStarted = false;
     this.answerSent = false;
     this.tStart = performance.now();
@@ -72,7 +92,7 @@ export class WebRtcTransport {
     this.mqtt.onclose = () => {
       this.onLog('MQTT: broker closed');
       if (!this.closed && !this.answerSent && (!this.dc || this.dc.readyState !== 'open')) {
-        clearTimeout(this.offerTimeout);
+        this.close();
         this.onStatus('error', 'Broker closed');
       }
     };
@@ -81,8 +101,9 @@ export class WebRtcTransport {
       await this.mqtt.connect();
     } catch (err) {
       if (this.closed) return;
-      this.onStatus('error', 'Broker unreachable');
       this.onLog(`MQTT error: ${err.message}`);
+      this.close();
+      this.onStatus('error', 'Broker unreachable');
       return;
     }
     if (this.closed) return;
@@ -99,33 +120,83 @@ export class WebRtcTransport {
       this.dc = ch;
       ch.addEventListener('open', () => {
         if (this.closed) return;
-        clearTimeout(this.offerTimeout);
-        const connectMs = Math.round(performance.now() - this.tStart);
-        this.onStatus('connected', 'LAN direct');
-        this.onDiag({ connectMs, sig: `${this.sigSummary} · broker closed` });
-        this.onLog(`DataChannel "${ch.label}" open (sid=${ch.id}) in ${connectMs} ms`);
-        this.sendRaw({ ping: performance.now() });
-        this.inspectPath();
-        this.pingTimer = setInterval(() => {
-          if (this.dc && this.dc.readyState === 'open') this.sendRaw({ ping: performance.now() });
-          this.inspectPath();
-        }, 5000);
-        if (this.mqtt) {
-          this.mqtt.close();
-          this.mqtt = null;
-        }
+        this.authed = false;
+        this.onStatus('signaling', 'Authenticating…');
+        this.onLog(`DataChannel "${ch.label}" open (sid=${ch.id}), authenticating…`);
+        this.sendRaw({ hello: 1 });
       });
       ch.addEventListener('close', () => {
         clearInterval(this.pingTimer);
         this.pingTimer = null;
         if (this.closed) return;
-        this.onStatus('closed', 'Disconnected');
         this.onLog('DataChannel closed');
+        this.close();
+        this.onStatus('closed', 'DataChannel closed');
       });
-      ch.addEventListener('message', (ev) => {
+      ch.addEventListener('message', async (ev) => {
         if (this.closed) return;
         let msg;
         try { msg = JSON.parse(ev.data); } catch { return; }
+
+        if (typeof msg.challenge === 'string' && !this.authed) {
+          if (!this.boardKey) {
+            this.onLog('Pairing key required — scan the QR code from USB Setup or enter the key in Edit Board.');
+            this.close();
+            this.onStatus('auth', 'Pairing key required');
+            return;
+          }
+          if (!/^[0-9a-f]{32}$/i.test(msg.challenge)) {
+            this.onLog('Auth failed: invalid challenge format');
+            this.close();
+            this.onStatus('auth', 'Auth denied');
+            return;
+          }
+          try {
+            const mac = await hmacSha256Hex(this.boardKey, msg.challenge);
+            if (this.closed) return;
+            this.sendRaw({ auth: mac });
+            this.onLog('Challenge received, sent HMAC response');
+          } catch (err) {
+            if (this.closed) return;
+            this.onLog(`Auth failed: ${err.message}`);
+            this.close();
+            this.onStatus('auth', 'Auth denied');
+          }
+          return;
+        }
+
+        if (msg.auth === 'ok') {
+          if (this.authed) return;
+          this.authed = true;
+          clearTimeout(this.offerTimeout);
+          this.offerTimeout = null;
+          if (this.mqtt) {
+            this.mqtt.close();
+            this.mqtt = null;
+          }
+          const connectMs = Math.round(performance.now() - this.tStart);
+          this.onStatus('connected', 'LAN direct');
+          this.onDiag({ connectMs, sig: `${this.sigSummary} · broker closed` });
+          this.onLog(`Authenticated in ${connectMs} ms`);
+          this.inspectPath();
+          this.sendRaw({ ping: performance.now() });
+          clearInterval(this.pingTimer);
+          this.pingTimer = setInterval(() => {
+            if (this.dc && this.dc.readyState === 'open') this.sendRaw({ ping: performance.now() });
+            this.inspectPath();
+          }, 3000);
+          return;
+        }
+
+        if (msg.auth === 'denied') {
+          this.onLog('Authentication denied — re-scan the board QR code from USB Setup or another paired phone.');
+          this.close();
+          this.onStatus('auth', 'Auth denied');
+          return;
+        }
+
+        if (!this.authed) return;
+
         if (msg.pong !== undefined) {
           this.onDiag({ rttMs: Math.max(0, Math.round(performance.now() - msg.pong)) });
           return;
@@ -139,14 +210,18 @@ export class WebRtcTransport {
       if (this.closed || !this.pc) return;
       const st = this.pc.iceConnectionState;
       this.onLog(`ICE: ${st}`);
-      if (st === 'failed' || st === 'disconnected') {
-        this.onStatus('error', `ICE ${st}`);
-      } else if ((st === 'connected' || st === 'completed') && this.dc && this.dc.readyState === 'open') {
+      if (st === 'failed') {
+        this.close();
+        this.onStatus('error', 'ICE failed');
+      } else if (st === 'disconnected') {
+        this.onStatus('error', 'ICE disconnected');
+      } else if ((st === 'connected' || st === 'completed') && this.authed && this.dc && this.dc.readyState === 'open') {
         this.onStatus('connected', 'LAN direct');
       }
     });
 
     const offerId = this.rpcId++;
+    let answerId = null;
     this.mqtt.onmessage = async (_topic, text) => {
       if (this.closed || !this.pc) return;
       let msg;
@@ -154,6 +229,8 @@ export class WebRtcTransport {
       if (msg.id === offerId && typeof msg.result === 'string') {
         if (this.answerStarted) return;
         this.answerStarted = true;
+        clearInterval(this.offerRetryTimer);
+        this.offerRetryTimer = null;
         this.onLog(`Offer received (${msg.result.length} B) after ${Math.round(performance.now() - this.tStart)} ms`);
         const cands = (msg.result.match(/a=candidate:[^\r\n]+/g) || []).map((c) => c.split(' ').slice(4, 8).join(' '));
         this.onLog(`Board candidates: ${cands.join(' | ') || 'none'}`);
@@ -171,9 +248,10 @@ export class WebRtcTransport {
           if (!answer) throw new Error('Missing local SDP answer');
           this.sigSummary = `offer ${msg.result.length} B + answer ${answer.length} B`;
           this.onDiag({ sig: this.sigSummary });
+          answerId = this.rpcId++;
           this.mqtt.publish(`${base}/invoke`, JSON.stringify({
             jsonrpc: '2.0',
-            id: this.rpcId++,
+            id: answerId,
             method: 'answer',
             params: answer,
           }));
@@ -181,31 +259,39 @@ export class WebRtcTransport {
           this.onLog(`Answer sent (${answer.length} B)`);
         } catch (err) {
           if (this.closed) return;
-          this.onStatus('error', 'Handshake failed');
           this.onLog(`WebRTC error: ${err.message}`);
+          this.close();
+          this.onStatus('error', 'Handshake failed');
         }
-      } else if (msg.error) {
-        clearTimeout(this.offerTimeout);
-        this.onStatus('error', 'Board busy');
+      } else if (msg.error && ((msg.id === offerId && !this.answerStarted) || (answerId !== null && msg.id === answerId))) {
         this.onLog(`Board returned error: ${JSON.stringify(msg.error)}`);
+        this.close();
+        this.onStatus('error', 'Board busy');
       }
     };
 
+    const sendOffer = () => {
+      if (this.closed || this.answerStarted || this.authed || !this.mqtt) return;
+      this.mqtt.publish(`${base}/invoke`, JSON.stringify({ jsonrpc: '2.0', id: offerId, method: 'offer' }));
+    };
+
     this.onLog('Requesting SDP offer from board…');
-    this.mqtt.publish(`${base}/invoke`, JSON.stringify({ jsonrpc: '2.0', id: offerId, method: 'offer' }));
+    sendOffer();
+    clearInterval(this.offerRetryTimer);
+    this.offerRetryTimer = setInterval(() => {
+      if (this.closed || this.answerStarted || this.authed || !this.mqtt) {
+        clearInterval(this.offerRetryTimer);
+        this.offerRetryTimer = null;
+        return;
+      }
+      this.onLog('Re-requesting SDP offer from board…');
+      sendOffer();
+    }, 2000);
     this.offerTimeout = setTimeout(() => {
-      if (!this.closed && (!this.dc || this.dc.readyState !== 'open')) {
-        if (this.mqtt) {
-          this.mqtt.onclose = null;
-          this.mqtt.close();
-          this.mqtt = null;
-        }
-        if (this.pc) {
-          try { this.pc.close(); } catch { /* ignore */ }
-          this.pc = null;
-        }
-        this.onStatus('error', 'No answer');
+      if (!this.closed && !this.authed) {
         this.onLog('Timed out after 15 s — is the board powered on and connected to Wi-Fi?');
+        this.close();
+        this.onStatus('error', 'No answer');
       }
     }, 15000);
   }
@@ -247,16 +333,25 @@ export class WebRtcTransport {
   }
 
   setSetpointF(tempF) {
+    if (!this.authed) return false;
     return this.sendRaw({ sp: tempF });
   }
 
   close() {
     this.closed = true;
+    this.authed = false;
     clearTimeout(this.offerTimeout);
+    this.offerTimeout = null;
+    clearInterval(this.offerRetryTimer);
+    this.offerRetryTimer = null;
     clearInterval(this.pingTimer);
+    this.pingTimer = null;
     if (this.dc) { try { this.dc.close(); } catch { /* ignore */ } }
     if (this.pc) { try { this.pc.close(); } catch { /* ignore */ } }
-    if (this.mqtt) this.mqtt.close();
+    if (this.mqtt) {
+      this.mqtt.onclose = null;
+      this.mqtt.close();
+    }
     this.dc = null;
     this.pc = null;
     this.mqtt = null;

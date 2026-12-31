@@ -66,6 +66,14 @@
             </div>
           </div>
 
+          <section id="authHelp" class="card auth-banner stack hidden" role="alert" aria-label="Authentication required">
+            <p id="authHelpText" class="mute"></p>
+            <div class="row">
+              <button type="button" id="btnEnterKey" class="btn-primary btn-sm">Enter pairing key…</button>
+              <a href="./setup.html" class="link-btn btn-ghost btn-sm">USB Setup →</a>
+            </div>
+          </section>
+
           <section class="card" aria-label="Session temperature trend">
             <div class="row between" style="margin-bottom: 6px;">
               <span class="eyebrow">Live trend</span>
@@ -118,6 +126,7 @@
             <p id="curBoardLabel" class="mute mono"></p>
           </div>
           <div class="row">
+            <button type="button" id="btnShareQr" class="btn-primary btn-sm hidden" disabled>Share Board QR</button>
             <button type="button" id="btnRenameCur" class="btn-ghost btn-sm">Rename</button>
             <button type="button" id="btnRemoveCur" class="btn-danger btn-sm">Remove</button>
           </div>
@@ -172,12 +181,33 @@
       <input id="inBoardId" type="text" required pattern="[A-Za-z0-9][A-Za-z0-9_\-]{0,63}" autocomplete="off" spellcheck="false" placeholder="bd-00b483f4">
       <label for="inBoardName">Friendly name (optional)</label>
       <input id="inBoardName" type="text" autocomplete="off" placeholder="Conical #1 · IPA">
+      <label for="inBoardKey">Pairing key (optional)</label>
+      <input id="inBoardKey" type="password" autocomplete="off" spellcheck="false" placeholder="43-char key from USB Setup">
       <p id="addErr" class="err hidden" role="alert"></p>
       <div class="modal-actions">
         <button type="button" id="btnCancelAdd" class="btn-ghost">Cancel</button>
         <button type="submit" class="btn-primary">Save</button>
       </div>
     </form>
+  </dialog>
+
+  <dialog id="shareDialog" class="modal" closedby="any" aria-labelledby="shareDialogTitle">
+    <div class="modal-body stack">
+      <div>
+        <h2 id="shareDialogTitle">Share Board QR</h2>
+        <p id="shareBoardMeta" class="mute mono"></p>
+      </div>
+      <p class="mute">Scan this QR code from another phone to pair it with this board. Keep it private — anyone who scans it can control this fermenter.</p>
+      <div class="qr-center">
+        <div class="qr-wrap">
+          <canvas id="shareQrCanvas" width="220" height="220" role="img" aria-label="Board sharing QR code"></canvas>
+        </div>
+      </div>
+      <p id="shareQrErr" class="err hidden" role="alert"></p>
+      <div class="modal-actions">
+        <button type="button" id="btnCloseShare" class="btn-primary">Done</button>
+      </div>
+    </div>
   </dialog>
 
   <script type="module" src="./js/app.js"></script>
