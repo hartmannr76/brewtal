@@ -23,6 +23,11 @@
 #include "brew/fake_plant.h"
 #include "brew/link.h"
 
+#if BREW_WEBRTC
+#include "brew/tee_control_port.h"
+#include "../webrtc/webrtc_bridge.h"
+#endif
+
 /* ---------------- settings + pins ---------------- */
 #ifndef BREW_DEMO
 #define BREW_DEMO 0                 /* 1: simulated fermenter instead of a probe */
@@ -134,7 +139,13 @@ hal::DigitalOut & coolOut = coolRelay;
 HysteresisLaw law(ChamberDefaults::kHeatDiffF * 5.0f / 9.0f, ChamberDefaults::kCoolDiffF * 5.0f / 9.0f);
 /* A glycol pump doesn't need protecting; for a compressor use e.g. { 0, 5 * 60000, 0 }. */
 OutputGuard guard(&heatOut, &coolOut, ChamberDefaults::guard());
+#if BREW_WEBRTC
+NvsSettingsStore wifiSettings("brew_wifi");
+TeeControlPort webrtcPort(display);   /* display still gets everything; WebRTC gets a lock-free copy */
+Controller controller(webrtcPort, sensor, law, guard, &settings, Controller::Config{});
+#else
 Controller controller(display, sensor, law, guard, &settings, Controller::Config{});
+#endif
 
 uint32_t g_last_log_ms = 0;
 
@@ -177,6 +188,27 @@ void setup()
     heatRelay.begin();
     coolRelay.begin();
     settings.begin();
+#if BREW_WEBRTC
+    wifiSettings.begin();
+    /* One-time migration of spike Wi-Fi credentials from "brewdial" into isolated "brew_wifi"
+     * namespace (single-threaded before tasks start, leaving "brewdial" untouched). */
+    int32_t migrated = 0;
+    if(!wifiSettings.getI32("wifi_mig", migrated)) {
+        char existing[33] = {};
+        if(!wifiSettings.getStr("wifi_ssid", existing, sizeof(existing)) || !existing[0]) {
+            char ssid[33] = {};
+            if(settings.getStr("wifi_ssid", ssid, sizeof(ssid)) && ssid[0]) {
+                char pass[65] = {};
+                settings.getStr("wifi_pass", pass, sizeof(pass));
+                wifiSettings.setStr("wifi_ssid", ssid);
+                wifiSettings.setStr("wifi_pass", pass);
+                std::memset(pass, 0, sizeof(pass));
+            }
+        }
+        wifiSettings.setI32("wifi_mig", 1);
+        wifiSettings.commit();
+    }
+#endif
     if(!uartLink.begin()) Serial.println("UART link init failed");
 #if !BREW_DEMO && BREW_PROBE_MAX31865
     Serial.printf("Probe: MAX31865 (%d-wire, Rref=%.0f, R0=%.0f) CS=%d SCK=%d MOSI=%d MISO=%d\n",
@@ -194,6 +226,9 @@ void setup()
         logProbeStatus(now);
     }, &controller, 20);
     Serial.println("BrewDial controller ready");
+#if BREW_WEBRTC
+    webrtc::start(webrtcPort, &wifiSettings);
+#endif
 }
 
 void loop()

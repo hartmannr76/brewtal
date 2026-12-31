@@ -1,0 +1,28 @@
+{
+  "name": "libsrtp2",
+  "version": "2.4.2",
+  "description": "Cisco libSRTP 2.4.2 (vendored for BrewDial WebRTC; internal crypto only)",
+  "license": "BSD-3-Clause",
+  "frameworks": "*",
+  "platforms": "*",
+  "build": {
+    "srcDir": ".",
+    "includeDir": "export",
+    "srcFilter": [
+      "+<srtp/*.c>",
+      "+<crypto/cipher/*.c>",
+      "+<crypto/hash/*.c>",
+      "+<crypto/kernel/*.c>",
+      "+<crypto/math/*.c>",
+      "+<crypto/replay/*.c>"
+    ],
+    "flags": [
+      "-DHAVE_CONFIG_H",
+      "-I config",
+      "-I include",
+      "-I crypto/include",
+      "-Wno-incompatible-pointer-types",
+      "-w"
+    ]
+  }
+}

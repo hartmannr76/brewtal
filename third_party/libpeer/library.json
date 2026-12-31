@@ -1,0 +1,40 @@
+{
+  "name": "libpeer",
+  "version": "0.0.3+5b849de",
+  "description": "sepfy/libpeer WebRTC (ICE, DTLS, SCTP data channels, MQTT signaling) vendored for BrewDial",
+  "license": "MIT",
+  "frameworks": "*",
+  "platforms": "espressif32",
+  "dependencies": {
+    "libsrtp2": "*"
+  },
+  "build": {
+    "srcDir": ".",
+    "includeDir": "export",
+    "srcFilter": [
+      "+<src/*.c>",
+      "+<coreMQTT/source/*.c>",
+      "+<coreHTTP/source/*.c>",
+      "+<coreHTTP/source/dependency/3rdparty/llhttp/src/*.c>"
+    ],
+    "flags": [
+      "-I src",
+      "-I coreMQTT/source/include",
+      "-I coreMQTT/source/interface",
+      "-I coreHTTP/source/include",
+      "-I coreHTTP/source/interface",
+      "-I coreHTTP/source/dependency/3rdparty/llhttp/include",
+      "-DCONFIG_USE_LWIP=1",
+      "-DCONFIG_USE_USRSCTP=0",
+      "-DCONFIG_DTLS_USE_ECDSA=1",
+      "-DCONFIG_AUDIO_BUFFER_SIZE=1024",
+      "-DCONFIG_DATA_BUFFER_SIZE=8192",
+      "-DCONFIG_MAX_NALU_SIZE=1024",
+      "-DCONFIG_TLS_READ_TIMEOUT=30",
+      "-D__BYTE_ORDER=__LITTLE_ENDIAN",
+      "-DHTTP_DO_NOT_USE_CUSTOM_CONFIG",
+      "-DMQTT_DO_NOT_USE_CUSTOM_CONFIG",
+      "-w"
+    ]
+  }
+}
