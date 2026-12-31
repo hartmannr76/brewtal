@@ -110,6 +110,8 @@ int peer_connection_datachannel_send(PeerConnection* pc, char* message, size_t l
 
 int peer_connection_datachannel_send_sid(PeerConnection* pc, char* message, size_t len, uint16_t sid);
 
+int peer_connection_datachannel_send_binary_sid(PeerConnection* pc, const uint8_t* data, size_t len, uint16_t sid);
+
 int peer_connection_send_audio(PeerConnection* pc, const uint8_t* packet, size_t bytes);
 
 int peer_connection_send_video(PeerConnection* pc, const uint8_t* packet, size_t bytes);

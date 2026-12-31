@@ -1,13 +1,13 @@
 /**
  * BrewDial PWA main controller:
  *   - Multi-fermenter popover switcher (with non-popover fallback)
- *   - Smoked-glass dial + target +/- + live session history sparkline
- *   - All Boards overview + Settings/Diagnostics + native <dialog closedby="any"> modals
+ *   - Smoked-glass dial + target +/- + Ferment/Cold Crash/Pause mode control + 12 h history chart
+ *   - Schedule & Batch tab (Constant vs Schedule, up to 8 editable steps, Start Day 1, Sync Clock)
+ *   - All Boards overview + Settings (Units, Controller Tuning, Broker, Factory Reset, QR Share)
  */
 
 import { drawQr } from './qr.js';
 import {
-  DEFAULT_BROKER,
   getActiveBoardId,
   getBoards,
   getBroker,
@@ -22,6 +22,16 @@ import {
   upsertBoard,
 } from './store.js';
 import { DemoTransport, WebRtcTransport } from './transport.js';
+import {
+  MAX_STEPS,
+  Mode,
+  Profile,
+  STEP_DONE,
+  Tuning,
+  cToF,
+  fToC,
+  toCC,
+} from './wire_v1.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -38,26 +48,44 @@ if ('serviceWorker' in navigator && window.isSecureContext) {
   navigator.serviceWorker.register('./sw.js').catch(() => {});
 }
 
-// State
+// App state
 const query = new URLSearchParams(location.search);
 const RETRY_DELAYS_MS = [1500, 3000, 5000];
-let view = 'dial'; // dial | all | settings
+let view = 'dial'; // dial | schedule | all | settings
 let transport = null;
 let connGen = 0;
 let retryCount = 0;
 let retryTimer = null;
 let lastState = null;
+let lastSettings = null;
 let localTargetF = null;
 let lastNudgeAt = 0;
-let historyF = [];
+let historySamplesC = [];
+let historyMsPerSample = 0;
+let historySyncing = false;
+let liveFallbackC = [];
 let msgCount = 0;
 let connStatus = { kind: 'idle', label: 'Idle' };
-let diag = { pathText: '–', pathLan: false, pathRelay: false, sig: '–', connectMs: null, rttMs: null };
+let diag = {
+  pathText: '–',
+  pathLan: false,
+  pathRelay: false,
+  sig: '–',
+  connectMs: null,
+  rttMs: null,
+  heap: null,
+  heapMin: null,
+  stack: null,
+  up: null,
+};
 let logs = [];
+let tuningDirty = false;
+let batchDirty = false;
+let editingStepIdx = null;
+let pendingResetId = 0;
 const tBoot = performance.now();
 
 // Seed board from URL fragment (#id=...&k=...) or query (?id=... / ?demo=1)
-// ?broker= is session-only; never overwrites saved broker.
 const qBroker = (query.get('broker') || '').trim();
 let sessionBroker = (qBroker && isValidBrokerUrl(qBroker)) ? qBroker : '';
 
@@ -98,11 +126,38 @@ function activeBoard() {
   return boards.find((b) => b.id === id) || boards[0] || null;
 }
 
-function fmtTemp(f) {
+function isCelsius() { return getUnits() === 'C'; }
+function unitSym() { return isCelsius() ? '°C' : '°F'; }
+
+function fmtTempF(f) {
   if (typeof f !== 'number' || Number.isNaN(f)) return '--.-';
-  return getUnits() === 'C' ? ((f - 32) * 5 / 9).toFixed(1) : f.toFixed(1);
+  return isCelsius() ? fToC(f).toFixed(1) : f.toFixed(1);
 }
-function unitSym() { return getUnits() === 'C' ? '°C' : '°F'; }
+
+function fmtTempC(c) {
+  if (typeof c !== 'number' || Number.isNaN(c)) return '--.-';
+  return isCelsius() ? c.toFixed(1) : cToF(c).toFixed(1);
+}
+
+function diffCToDisp(diffC) {
+  return isCelsius() ? diffC : (diffC * 9) / 5;
+}
+
+function dispDiffToC(val) {
+  return isCelsius() ? val : (val * 5) / 9;
+}
+
+function dispTempToC(val) {
+  return isCelsius() ? val : fToC(val);
+}
+
+function tempCToDisp(c) {
+  return isCelsius() ? c : cToF(c);
+}
+
+function isConnectedReady() {
+  return connStatus.kind === 'connected' && Boolean(transport) && Boolean(lastState);
+}
 
 function appendLog(line) {
   const stamp = ((performance.now() - tBoot) / 1000).toFixed(2).padStart(7);
@@ -112,20 +167,33 @@ function appendLog(line) {
   if (el) el.textContent = logs.join('\n');
 }
 
+function showFeedback(id, text) {
+  const el = $(id);
+  if (!el) return;
+  el.textContent = text;
+  el.classList.toggle('hidden', !text);
+}
+
 function visualState(s) {
   if (!s) return { vs: 'cool', hi: '#7cd4ff', sentence: connStatus.label };
   if (s.paused) return { vs: 'pause', hi: '#c3cad1', sentence: 'Paused' };
-  const sp = localTargetF ?? s.sp;
-  if (s.mode === 'crash') return { vs: 'crash', hi: '#d8bcff', sentence: `Cold crash · ${fmtTemp(sp)}°` };
-  const want = (s.want === 'heating' || s.want === 'cooling') ? s.want : '';
-  const waiting = want && want !== s.act && s.wait > 0;
+  const spF = localTargetF ?? s.setpointF;
+  const want = (s.wanted === 'heating' || s.wanted === 'cooling') ? s.wanted : '';
+  const waiting = want && want !== s.action && s.waitS > 0;
   if (waiting) {
     const label = want[0].toUpperCase() + want.slice(1);
-    return { vs: want === 'heating' ? 'heat' : 'cool', hi: want === 'heating' ? '#ffcf8a' : '#7cd4ff', sentence: `${label} in ${Math.ceil(s.wait / 60)} min` };
+    const mins = Math.max(1, Math.ceil(s.waitS / 60));
+    if (s.mode === 'crash') return { vs: 'crash', hi: '#d8bcff', sentence: `${label} in ${mins} min` };
+    return {
+      vs: want === 'heating' ? 'heat' : 'cool',
+      hi: want === 'heating' ? '#ffcf8a' : '#7cd4ff',
+      sentence: `${label} in ${mins} min`,
+    };
   }
-  if (s.act === 'heating') return { vs: 'heat', hi: '#ffcf8a', sentence: `Heating to ${fmtTemp(sp)}°` };
-  if (s.act === 'cooling') return { vs: 'cool', hi: '#7cd4ff', sentence: `Cooling to ${fmtTemp(sp)}°` };
-  return { vs: 'cool', hi: '#7cd4ff', sentence: `Holding at ${fmtTemp(sp)}°` };
+  if (s.mode === 'crash') return { vs: 'crash', hi: '#d8bcff', sentence: `Cold crash · ${fmtTempF(spF)}°` };
+  if (s.action === 'heating') return { vs: 'heat', hi: '#ffcf8a', sentence: `Heating to ${fmtTempF(spF)}°` };
+  if (s.action === 'cooling') return { vs: 'cool', hi: '#7cd4ff', sentence: `Cooling to ${fmtTempF(spF)}°` };
+  return { vs: 'cool', hi: '#7cd4ff', sentence: `Holding at ${fmtTempF(spF)}°` };
 }
 
 /* ---------------- SVG builders ---------------- */
@@ -145,31 +213,31 @@ function buildDialSvg(s, vs) {
   const clamp = (v) => Math.max(30, Math.min(80, v));
   const ang = (v) => 140 + ((clamp(v) - 30) / 50) * 260;
 
-  const hasTemp = s && s.v;
-  const spF = localTargetF ?? (s ? s.sp : 66);
+  const hasTemp = Boolean(s && s.tempValid);
+  const spF = localTargetF ?? (s ? s.setpointF : 66);
   const aTgt = ang(spF);
   const [tx, ty] = pt(aTgt);
 
   let deltaArc = '';
   let curDot = '';
   if (hasTemp) {
-    const aCur = ang(s.t);
+    const aCur = ang(s.tempF);
     const [cxp, cyp] = pt(aCur);
     const lo = Math.min(aCur, aTgt);
     const hi = Math.max(aCur, aTgt);
     if (hi - lo > 1) {
-      deltaArc = `<path d="${arc(lo, hi)}" fill="none" stroke="${vs.hi}" stroke-width="6.5" stroke-linecap="round" opacity="0.88"/>`;
+      deltaArc = `<path d="${arc(lo, hi)}" fill="none" stroke="${escXml(vs.hi)}" stroke-width="6.5" stroke-linecap="round" opacity="0.88"/>`;
     }
     curDot = `<circle cx="${cxp.toFixed(1)}" cy="${cyp.toFixed(1)}" r="4.5" fill="#ffffff" opacity="0.65"/>`;
   }
 
-  const modeLine = s
-    ? `${(s.mode || 'ferment').toUpperCase()}${s.paused ? ' · PAUSED' : ''}`
+  const modeLabel = s
+    ? `${s.mode === 'crash' ? 'COLD CRASH' : 'FERMENT'}${s.paused ? ' · PAUSED' : ''}`
     : (activeBoard() ? activeBoard().id.toUpperCase() : 'NO BOARD');
-  const tempText = hasTemp ? `${fmtTemp(s.t)}°` : (s && !s.v ? 'NO PROBE' : '--.-°');
-  const tempSize = (s && !s.v) ? 34 : 64;
+  const tempText = hasTemp ? `${fmtTempF(s.tempF)}°` : (s && !s.tempValid ? 'NO PROBE' : '--.-°');
+  const tempSize = (s && !s.tempValid) ? 34 : 64;
 
-  const safeMode = escXml(modeLine);
+  const safeMode = escXml(modeLabel);
   const safeTemp = escXml(tempText);
   const safeSentence = escXml(vs.sentence);
   const safeHi = escXml(vs.hi);
@@ -187,32 +255,70 @@ function buildDialSvg(s, vs) {
   `;
 }
 
-function buildSparkSvg(samples, targetF, hi) {
+function formatSpan(ms) {
+  if (!ms || ms <= 0) return '';
+  const mins = ms / 60000;
+  if (mins < 90) return `${Math.max(1, Math.round(mins))} min`;
+  const hrs = mins / 60;
+  if (hrs < 48) return `${hrs.toFixed(1)} h`;
+  return `${(hrs / 24).toFixed(1)} d`;
+}
+
+function buildHistorySvg(samplesC, targetF, hi) {
   const w = 320;
-  const h = 68;
-  if (samples.length < 2) {
-    return `<svg viewBox="0 0 ${w} ${h}" class="spark-svg" aria-hidden="true">
-      <line x1="0" y1="${h / 2}" x2="${w}" y2="${h / 2}" stroke="rgba(255,255,255,0.14)" stroke-dasharray="4 4"/>
+  const h = 112;
+  const padL = 42;
+  const padR = 8;
+  const padT = 12;
+  const padB = 14;
+  const plotW = w - padL - padR;
+  const plotH = h - padT - padB;
+  const safeHi = escXml(hi);
+
+  if (samplesC.length < 2) {
+    return `<svg viewBox="0 0 ${w} ${h}" class="spark-svg" role="img" aria-label="Temperature history chart waiting for readings">
+      <line x1="${padL}" y1="${(h / 2).toFixed(1)}" x2="${w - padR}" y2="${(h / 2).toFixed(1)}" stroke="rgba(255,255,255,0.14)" stroke-dasharray="4 4"/>
     </svg>`;
   }
-  const all = targetF != null ? [...samples, targetF] : samples;
-  const lo = Math.min(...all) - 0.6;
-  const hiV = Math.max(...all) + 0.6;
-  const yOf = (v) => h - 6 - ((v - lo) / (hiV - lo || 1)) * (h - 14);
-  const pts = samples.map((v, i) => `${((i / (samples.length - 1)) * w).toFixed(1)},${yOf(v).toFixed(1)}`);
-  const area = `M 0,${h} L ${pts.join(' L ')} L ${w},${h} Z`;
-  const ty = targetF != null ? yOf(targetF).toFixed(1) : null;
+
+  const samplesDisp = samplesC.map((c) => tempCToDisp(c));
+  const targetDisp = targetF != null ? (isCelsius() ? fToC(targetF) : targetF) : null;
+  const all = targetDisp != null ? [...samplesDisp, targetDisp] : samplesDisp;
+  const rawMin = Math.min(...all);
+  const rawMax = Math.max(...all);
+  const pad = Math.max(isCelsius() ? 0.3 : 0.5, (rawMax - rawMin) * 0.14);
+  const lo = rawMin - pad;
+  const hiV = rawMax + pad;
+  const span = hiV - lo || 1;
+
+  const xOf = (i) => padL + (i / (samplesDisp.length - 1)) * plotW;
+  const yOf = (v) => padT + (1 - (v - lo) / span) * plotH;
+
+  const pts = samplesDisp.map((v, i) => `${xOf(i).toFixed(1)},${yOf(v).toFixed(1)}`);
+  const lastX = xOf(samplesDisp.length - 1).toFixed(1);
+  const lastY = yOf(samplesDisp[samplesDisp.length - 1]).toFixed(1);
+  const baseY = (padT + plotH).toFixed(1);
+  const area = `M ${padL},${baseY} L ${pts.join(' L ')} L ${lastX},${baseY} Z`;
+  const ty = targetDisp != null ? yOf(targetDisp).toFixed(1) : null;
+  const maxLabel = escXml(`${hiV.toFixed(1)}°`);
+  const minLabel = escXml(`${lo.toFixed(1)}°`);
+
   return `
-    <svg viewBox="0 0 ${w} ${h}" class="spark-svg" aria-hidden="true">
+    <svg viewBox="0 0 ${w} ${h}" class="spark-svg" role="img" aria-label="Temperature history from ${minLabel} to ${maxLabel}">
       <defs>
         <linearGradient id="bdMist" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stop-color="${hi}" stop-opacity="0.28"/>
-          <stop offset="100%" stop-color="${hi}" stop-opacity="0"/>
+          <stop offset="0%" stop-color="${safeHi}" stop-opacity="0.28"/>
+          <stop offset="100%" stop-color="${safeHi}" stop-opacity="0"/>
         </linearGradient>
       </defs>
-      ${ty ? `<line x1="0" y1="${ty}" x2="${w}" y2="${ty}" stroke="rgba(255,255,255,0.22)" stroke-dasharray="4 4" stroke-width="1"/>` : ''}
+      <line x1="${padL}" y1="${padT}" x2="${w - padR}" y2="${padT}" stroke="rgba(255,255,255,0.08)" stroke-width="1"/>
+      <line x1="${padL}" y1="${baseY}" x2="${w - padR}" y2="${baseY}" stroke="rgba(255,255,255,0.1)" stroke-width="1"/>
+      <text x="${padL - 5}" y="${padT + 4}" text-anchor="end" fill="rgba(255,255,255,0.55)" font-size="10" class="num">${maxLabel}</text>
+      <text x="${padL - 5}" y="${Number(baseY) + 3}" text-anchor="end" fill="rgba(255,255,255,0.55)" font-size="10" class="num">${minLabel}</text>
+      ${ty ? `<line x1="${padL}" y1="${ty}" x2="${w - padR}" y2="${ty}" stroke="rgba(255,255,255,0.28)" stroke-dasharray="4 4" stroke-width="1"/>` : ''}
       <path d="${area}" fill="url(#bdMist)"/>
-      <polyline points="${pts.join(' ')}" fill="none" stroke="${hi}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+      <polyline points="${pts.join(' ')}" fill="none" stroke="${safeHi}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+      <circle cx="${lastX}" cy="${lastY}" r="3.2" fill="${safeHi}"/>
     </svg>
   `;
 }
@@ -265,10 +371,31 @@ function connectActive(opts = {}) {
   const gen = ++connGen;
   const board = activeBoard();
   lastState = null;
+  lastSettings = null;
   localTargetF = null;
-  historyF = [];
+  historySamplesC = [];
+  historyMsPerSample = 0;
+  historySyncing = false;
+  liveFallbackC = [];
   msgCount = 0;
-  diag = { pathText: '–', pathLan: false, pathRelay: false, sig: '–', connectMs: null, rttMs: null };
+  tuningDirty = false;
+  batchDirty = false;
+  pendingResetId = 0;
+  showFeedback('batchFeedback', '');
+  showFeedback('tuningFeedback', '');
+  showFeedback('resetFeedback', '');
+  diag = {
+    pathText: '–',
+    pathLan: false,
+    pathRelay: false,
+    sig: '–',
+    connectMs: null,
+    rttMs: null,
+    heap: null,
+    heapMin: null,
+    stack: null,
+    up: null,
+  };
 
   if (!board) {
     connStatus = { kind: 'idle', label: 'No board' };
@@ -287,7 +414,6 @@ function connectActive(opts = {}) {
         cancelRetry();
         retryCount = 0;
       } else if (kind === 'auth') {
-        // Non-retryable authentication failure — never spin in auto-retry loop
         cancelRetry();
         retryCount = 0;
         transport = null;
@@ -306,20 +432,55 @@ function connectActive(opts = {}) {
       connStatus = { kind, label };
       renderStatusPill();
       if (view === 'dial') renderDialArea();
+      if (view === 'schedule') renderSchedule();
       if (view === 'all') renderAllBoards();
+      if (view === 'settings') renderSettings();
     },
     onState: (s) => {
       if (gen !== connGen) return;
       lastState = s;
       msgCount += 1;
-      if (typeof s.sp === 'number' && (localTargetF === null || performance.now() - lastNudgeAt > 1500)) {
-        localTargetF = s.sp;
+      if (typeof s.setpointF === 'number' && (localTargetF === null || performance.now() - lastNudgeAt > 1500)) {
+        localTargetF = s.setpointF;
       }
-      if (s.v && typeof s.t === 'number') {
-        historyF.push(s.t);
-        if (historyF.length > 180) historyF.shift();
+      if (s.tempValid && typeof s.tempC === 'number') {
+        liveFallbackC.push(s.tempC);
+        if (liveFallbackC.length > 180) liveFallbackC.shift();
+      }
+      if (pendingResetId && s.resetId === pendingResetId) {
+        pendingResetId = 0;
+        tuningDirty = false;
+        batchDirty = false;
+        showFeedback('resetFeedback', 'Controller restored to factory defaults (Wi-Fi & pairing key intact).');
+        appendLog(`Factory reset confirmed (reset_id=${s.resetId})`);
       }
       renderLive();
+    },
+    onSettings: (st) => {
+      if (gen !== connGen) return;
+      lastSettings = st;
+      msgCount += 1;
+      if (view === 'dial') renderDialArea();
+      if (view === 'schedule') renderSchedule();
+      if (view === 'settings') renderSettings();
+      renderDiag();
+    },
+    onHistory: (chunk) => {
+      if (gen !== connGen) return;
+      msgCount += 1;
+      if (chunk.reset) {
+        historySamplesC = [...chunk.tempsC];
+        historyMsPerSample = chunk.msPerSample || 0;
+      } else {
+        for (const c of chunk.tempsC) historySamplesC.push(c);
+        if (historySamplesC.length > 720) {
+          historySamplesC = historySamplesC.slice(historySamplesC.length - 720);
+        }
+        if (!historyMsPerSample && chunk.msPerSample) historyMsPerSample = chunk.msPerSample;
+      }
+      historySyncing = Boolean(chunk.more);
+      if (view === 'dial') renderDialArea();
+      renderDiag();
     },
     onDiag: (patch) => {
       if (gen !== connGen) return;
@@ -363,15 +524,23 @@ function handleForeground() {
 
 function nudgeTarget(deltaStep) {
   if (!transport || !lastState) return;
-  const isC = getUnits() === 'C';
-  const base = localTargetF ?? lastState.sp;
+  const isC = isCelsius();
+  const base = localTargetF ?? lastState.setpointF;
   const clamped = Math.max(30, Math.min(80, base + deltaStep * (isC ? 0.9 : 0.5)));
-  const next = isC ? Math.round(clamped * 10) / 10 : Math.round(clamped * 2) / 2;
-  localTargetF = next;
+  const nextF = isC ? Math.round(clamped * 10) / 10 : Math.round(clamped * 2) / 2;
+  localTargetF = nextF;
   lastNudgeAt = performance.now();
-  transport.setSetpointF(next);
-  appendLog(`Sent target ${fmtTemp(next)}${unitSym()}`);
+  transport.setSetpoint(lastState.modeNum, fToC(nextF));
+  appendLog(`Sent target ${fmtTempF(nextF)}${unitSym()}`);
   renderDialArea();
+}
+
+function selectMode(modeNum, paused) {
+  if (!isConnectedReady()) return;
+  localTargetF = null;
+  transport.setMode(modeNum, paused);
+  const label = paused ? 'Paused' : (modeNum === Mode.Crash ? 'Cold Crash' : 'Ferment');
+  appendLog(`Sent mode: ${label}`);
 }
 
 /* ---------------- Rendering ---------------- */
@@ -431,12 +600,44 @@ function renderDialArea() {
   empty.classList.add('hidden');
   live.classList.remove('hidden');
 
+  const batchPill = $('batchPill');
+  if (lastState) {
+    batchPill.textContent = `Day ${lastState.day || 1} · ${lastState.batch || 'Manual'}`;
+  } else {
+    batchPill.textContent = 'Connecting…';
+  }
+
+  const schedPill = $('schedPill');
+  if (lastSettings && lastSettings.profile === 'schedule' && lastSettings.steps.length > 0) {
+    const done = lastSettings.step === STEP_DONE || lastSettings.step >= lastSettings.steps.length;
+    schedPill.textContent = done
+      ? 'Schedule done'
+      : `Step ${lastSettings.step + 1}/${lastSettings.steps.length}${lastSettings.overrideOn ? ' · override' : ''}`;
+    schedPill.classList.remove('hidden');
+  } else if (lastSettings && lastSettings.simulated) {
+    schedPill.textContent = 'DEMO';
+    schedPill.classList.remove('hidden');
+  } else {
+    schedPill.classList.add('hidden');
+  }
+
   $('dialHero').innerHTML = buildDialSvg(lastState, vs);
-  const spF = localTargetF ?? (lastState ? lastState.sp : null);
-  $('targetVal').textContent = spF != null ? `${fmtTemp(spF)}${unitSym()}` : '--';
-  const ready = connStatus.kind === 'connected' && !!lastState;
+  const spF = localTargetF ?? (lastState ? lastState.setpointF : null);
+  $('targetVal').textContent = spF != null ? `${fmtTempF(spF)}${unitSym()}` : '--';
+  const ready = isConnectedReady();
   $('btnMinus').disabled = !ready;
   $('btnPlus').disabled = !ready;
+
+  const isPaused = Boolean(lastState && lastState.paused);
+  const isCrash = Boolean(lastState && !isPaused && lastState.mode === 'crash');
+  const isFerm = Boolean(lastState && !isPaused && lastState.mode !== 'crash');
+  $('btnModeFerment').disabled = !ready;
+  $('btnModeCrash').disabled = !ready;
+  $('btnModePause').disabled = !ready;
+  $('btnModeFerment').setAttribute('aria-pressed', String(isFerm));
+  $('btnModeCrash').setAttribute('aria-pressed', String(isCrash));
+  $('btnModePause').setAttribute('aria-pressed', String(isPaused));
+
   $('btnReconnect').textContent = (connStatus.kind === 'error' || connStatus.kind === 'auth') ? 'Retry connection' : 'Reconnect';
 
   const authBanner = $('authHelp');
@@ -450,10 +651,111 @@ function renderDialArea() {
     }
   }
 
-  $('sparkWrap').innerHTML = buildSparkSvg(historyF, spF, vs.hi);
-  $('sparkMeta').textContent = historyF.length > 1
-    ? `${historyF.length} samples · target ${spF != null ? fmtTemp(spF) + '°' : '–'}`
-    : 'Collecting live readings…';
+  const samples = historySamplesC.length >= 2 ? historySamplesC : liveFallbackC;
+  $('sparkWrap').innerHTML = buildHistorySvg(samples, spF, vs.hi);
+  if (historySamplesC.length >= 2) {
+    const spanText = formatSpan((historySamplesC.length - 1) * historyMsPerSample);
+    const prefix = historySyncing ? 'Syncing… ' : '';
+    const spanPart = spanText ? `${spanText} · ` : '';
+    $('sparkMeta').textContent = `${prefix}${spanPart}${historySamplesC.length} pts · target ${spF != null ? fmtTempF(spF) + '°' : '–'}`;
+  } else if (liveFallbackC.length >= 2) {
+    $('sparkMeta').textContent = `${liveFallbackC.length} live pts · target ${spF != null ? fmtTempF(spF) + '°' : '–'}`;
+  } else {
+    $('sparkMeta').textContent = 'Waiting for history…';
+  }
+}
+
+function renderSchedule() {
+  const ready = isConnectedReady();
+  const hasSettings = ready && Boolean(lastSettings);
+  $('schedOfflineNote').classList.toggle('hidden', ready);
+  $('schedDayMeta').textContent = lastState ? `Day ${lastState.day || 1}` : 'Day –';
+  $('batchCurrent').textContent = lastState ? (lastState.batch || 'Manual') : '–';
+
+  const batchInput = $('inBatchName');
+  if (!batchDirty && document.activeElement !== batchInput && lastState) {
+    batchInput.value = lastState.batch === 'Manual' ? '' : (lastState.batch || '');
+  }
+  $('btnSaveBatch').disabled = !ready;
+  $('btnStartDay1').disabled = !ready;
+  $('btnSyncClock').disabled = !ready;
+
+  const steps = lastSettings ? lastSettings.steps : [];
+  const isSched = Boolean(lastSettings && lastSettings.profile === 'schedule');
+  $('btnProfileConstant').disabled = !hasSettings;
+  $('btnProfileSchedule').disabled = !hasSettings || steps.length === 0;
+  $('btnProfileConstant').setAttribute('aria-pressed', String(!isSched));
+  $('btnProfileSchedule').setAttribute('aria-pressed', String(isSched));
+  $('profileHint').textContent = steps.length === 0
+    ? 'Add at least one step below to enable Schedule mode.'
+    : (isSched ? 'Following fermentation schedule steps.' : 'Holding manual target on the dial.');
+  $('overrideNote').classList.toggle('hidden', !(isSched && lastSettings && lastSettings.overrideOn));
+
+  $('stepsCountLabel').textContent = `${steps.length} of ${MAX_STEPS} steps`;
+  $('btnAddStep').disabled = !hasSettings || steps.length >= MAX_STEPS;
+
+  const list = $('stepList');
+  list.textContent = '';
+  if (!steps.length) {
+    const p = document.createElement('p');
+    p.className = 'mute';
+    p.textContent = hasSettings
+      ? 'No schedule steps yet. Tap "+ Add step" to build a fermentation profile.'
+      : 'Connect to load steps from the controller.';
+    list.appendChild(p);
+    return;
+  }
+
+  for (let i = 0; i < steps.length; i++) {
+    const st = steps[i];
+    const isActive = isSched && lastSettings.step === i;
+    const card = document.createElement('div');
+    card.className = 'step-card';
+    if (isActive) card.setAttribute('aria-current', 'step');
+
+    const info = document.createElement('div');
+    info.className = 'step-info';
+
+    const title = document.createElement('div');
+    title.className = 'step-title num';
+    const labelSpan = document.createElement('span');
+    labelSpan.textContent = `Step ${i + 1} · ${fmtTempC(st.tempC)}${unitSym()}`;
+    title.appendChild(labelSpan);
+    if (isActive) {
+      const badge = document.createElement('span');
+      badge.className = 'step-badge';
+      badge.textContent = lastSettings.overrideOn ? 'Override' : 'Active';
+      title.appendChild(badge);
+    }
+
+    const sub = document.createElement('div');
+    sub.className = 'mute num';
+    sub.textContent = `Ramp ${st.rampH === 0 ? 'jump' : `${st.rampH} h`} · Hold ${st.holdH} h`;
+    info.append(title, sub);
+
+    const actions = document.createElement('div');
+    actions.className = 'step-actions';
+
+    const btnEdit = document.createElement('button');
+    btnEdit.type = 'button';
+    btnEdit.className = 'btn-ghost btn-sm';
+    btnEdit.textContent = 'Edit';
+    btnEdit.disabled = !hasSettings;
+    btnEdit.setAttribute('aria-label', `Edit step ${i + 1}`);
+    btnEdit.addEventListener('click', () => openStepDialog(i));
+
+    const btnDel = document.createElement('button');
+    btnDel.type = 'button';
+    btnDel.className = 'btn-danger btn-sm';
+    btnDel.textContent = '×';
+    btnDel.disabled = !hasSettings;
+    btnDel.setAttribute('aria-label', `Remove step ${i + 1}`);
+    btnDel.addEventListener('click', () => removeScheduleStep(i));
+
+    actions.append(btnEdit, btnDel);
+    card.append(info, actions);
+    list.appendChild(card);
+  }
 }
 
 function renderDiag() {
@@ -477,8 +779,8 @@ function renderDiag() {
   if ($('dRtt')) $('dRtt').textContent = diag.rttMs != null ? `${diag.rttMs} ms` : '–';
   if ($('dMsgs')) $('dMsgs').textContent = String(msgCount);
   if ($('dRam')) {
-    $('dRam').textContent = lastState && lastState.heap
-      ? `${Math.round(lastState.heap / 1024)} KB free (min ${Math.round(lastState.heap_min / 1024)} KB), stack ${lastState.stack} B`
+    $('dRam').textContent = diag.heap != null
+      ? `${Math.round(diag.heap / 1024)} KB free (min ${Math.round((diag.heapMin ?? 0) / 1024)} KB), stack ${diag.stack ?? 0} B`
       : '–';
   }
 }
@@ -524,7 +826,7 @@ function renderAllBoards() {
     val.className = 'num';
     val.style.fontSize = '24px';
     val.style.fontWeight = '600';
-    val.textContent = isCur && lastState && lastState.v ? `${fmtTemp(lastState.t)}°` : 'Tap →';
+    val.textContent = isCur && lastState && lastState.tempValid ? `${fmtTempF(lastState.tempF)}°` : 'Tap →';
     const st = document.createElement('div');
     st.className = 'mute';
     st.textContent = isCur ? connStatus.label : 'Saved';
@@ -541,8 +843,36 @@ function renderAllBoards() {
   }
 }
 
+function populateTuningInputs() {
+  if (!lastSettings) return;
+  $('inHeatDiff').value = diffCToDisp(lastSettings.heatDiffC).toFixed(1);
+  $('inCoolDiff').value = diffCToDisp(lastSettings.coolDiffC).toFixed(1);
+  $('inHeatDelay').value = String(lastSettings.heatDelayS);
+  $('inCoolDelay').value = String(lastSettings.coolDelayS);
+  $('inCrashDefault').value = tempCToDisp(lastSettings.crashDefaultC).toFixed(1);
+}
+
 function renderSettings() {
-  $('btnUnits').textContent = getUnits() === 'C' ? '°C Celsius' : '°F Fahrenheit';
+  const sym = unitSym();
+  $('btnUnits').textContent = isCelsius() ? '°C Celsius' : '°F Fahrenheit';
+  $('lblHeatDiff').textContent = `Heat diff (${sym})`;
+  $('lblCoolDiff').textContent = `Cool diff (${sym})`;
+  $('lblCrashDefault').textContent = `Cold crash default (${sym})`;
+
+  const ready = isConnectedReady();
+  const hasSettings = ready && Boolean(lastSettings);
+  const tuningFocused = $('tuningForm').contains(document.activeElement);
+  if (hasSettings && !tuningDirty && !tuningFocused) {
+    populateTuningInputs();
+  }
+  $('inHeatDiff').disabled = !hasSettings;
+  $('inCoolDiff').disabled = !hasSettings;
+  $('inHeatDelay').disabled = !hasSettings;
+  $('inCoolDelay').disabled = !hasSettings;
+  $('inCrashDefault').disabled = !hasSettings;
+  $('btnSaveTuning').disabled = !hasSettings;
+  $('btnFactoryReset').disabled = !ready;
+
   $('inBroker').value = effectiveBroker();
   const cur = activeBoard();
   $('curBoardRow').classList.toggle('hidden', !cur);
@@ -560,7 +890,9 @@ function renderSettings() {
 function renderLive() {
   renderDialArea();
   renderDiag();
+  if (view === 'schedule') renderSchedule();
   if (view === 'all') renderAllBoards();
+  if (view === 'settings') renderSettings();
 }
 
 function render() {
@@ -568,6 +900,7 @@ function render() {
   renderSwitcher();
 
   $('viewDial').classList.toggle('hidden', view !== 'dial');
+  $('viewSchedule').classList.toggle('hidden', view !== 'schedule');
   $('viewAll').classList.toggle('hidden', view !== 'all');
   $('viewSettings').classList.toggle('hidden', view !== 'settings');
 
@@ -578,6 +911,7 @@ function render() {
   $('allCount').textContent = `Boards (${getBoards().length})`;
 
   if (view === 'dial') renderDialArea();
+  if (view === 'schedule') renderSchedule();
   if (view === 'all') renderAllBoards();
   if (view === 'settings') renderSettings();
   renderDiag();
@@ -636,8 +970,12 @@ function installDialogBackdropFallback(dialog) {
 
 const addDialog = $('addDialog');
 const shareDialog = $('shareDialog');
+const stepDialog = $('stepDialog');
+const resetDialog = $('resetDialog');
 installDialogBackdropFallback(addDialog);
 installDialogBackdropFallback(shareDialog);
+installDialogBackdropFallback(stepDialog);
+installDialogBackdropFallback(resetDialog);
 
 addDialog.addEventListener('close', () => {
   $('inBoardKey').value = '';
@@ -678,11 +1016,46 @@ function openShareDialog(board) {
   $('btnCloseShare').focus();
 }
 
+function openStepDialog(idx) {
+  if (!lastSettings) return;
+  const existing = idx < lastSettings.steps.length ? lastSettings.steps[idx] : null;
+  editingStepIdx = idx;
+  $('stepDialogTitle').textContent = existing ? `Edit Step ${idx + 1}` : `Add Step ${idx + 1}`;
+  $('lblStepTemp').textContent = `Target temperature (${unitSym()})`;
+  const defaultTempC = existing ? existing.tempC : (lastState ? lastState.setpointFermC : fToC(66.0));
+  $('inStepTemp').value = tempCToDisp(defaultTempC).toFixed(1);
+  $('inStepRamp').value = String(existing ? existing.rampH : 0);
+  $('inStepHold').value = String(existing ? existing.holdH : 48);
+  $('stepErr').classList.add('hidden');
+  $('stepErr').textContent = '';
+  stepDialog.showModal();
+  $('inStepTemp').focus();
+}
+
+function removeScheduleStep(idx) {
+  if (!isConnectedReady() || !lastSettings) return;
+  const steps = lastSettings.steps;
+  if (idx < 0 || idx >= steps.length) return;
+  for (let i = idx; i < steps.length - 1; i++) {
+    const next = steps[i + 1];
+    transport.setStep(i, next.tempC, next.rampH, next.holdH);
+  }
+  transport.setStepCount(steps.length - 1);
+  appendLog(`Removed schedule step ${idx + 1}`);
+}
+
 /* ---------------- Wire events ---------------- */
 
 $('btnMinus').addEventListener('click', () => nudgeTarget(-1));
 $('btnPlus').addEventListener('click', () => nudgeTarget(+1));
 $('btnReconnect').addEventListener('click', () => connectActive());
+
+$('btnModeFerment').addEventListener('click', () => selectMode(Mode.Ferment, false));
+$('btnModeCrash').addEventListener('click', () => selectMode(Mode.Crash, false));
+$('btnModePause').addEventListener('click', () => {
+  if (!lastState) return;
+  selectMode(lastState.modeNum, !lastState.paused);
+});
 
 $('btnEmptyAdd').addEventListener('click', () => openAddDialog());
 $('btnEmptyDemo').addEventListener('click', () => {
@@ -694,6 +1067,9 @@ $('btnPopoverAdd').addEventListener('click', () => openAddDialog());
 $('btnAllAdd').addEventListener('click', () => openAddDialog());
 $('btnCancelAdd').addEventListener('click', () => addDialog.close());
 $('btnCloseShare').addEventListener('click', () => shareDialog.close());
+$('btnCancelStep').addEventListener('click', () => stepDialog.close());
+$('btnCancelReset').addEventListener('click', () => resetDialog.close());
+
 $('btnShareQr').addEventListener('click', () => {
   const cur = activeBoard();
   if (cur) openShareDialog(cur);
@@ -733,9 +1109,190 @@ $('addForm').addEventListener('submit', (e) => {
   }
 });
 
+// Schedule & Batch events
+$('inBatchName').addEventListener('input', () => {
+  batchDirty = true;
+  showFeedback('batchFeedback', '');
+});
+
+$('batchForm').addEventListener('submit', (e) => {
+  e.preventDefault();
+  if (!isConnectedReady()) return;
+  const name = $('inBatchName').value.trim();
+  const nowUnix = Math.floor(Date.now() / 1000);
+  transport.setBatch(nowUnix, name);
+  batchDirty = false;
+  showFeedback('batchFeedback', `Batch "${name || 'Manual'}" sent to board.`);
+  appendLog(`Sent batch "${name || 'Manual'}"`);
+});
+
+$('btnStartDay1').addEventListener('click', () => {
+  if (!isConnectedReady()) return;
+  transport.startDayCount();
+  showFeedback('batchFeedback', 'Day count reset to Day 1.');
+  appendLog('Sent StartDayCount');
+});
+
+$('btnSyncClock').addEventListener('click', () => {
+  if (!isConnectedReady()) return;
+  const nowUnix = Math.floor(Date.now() / 1000);
+  transport.setClock(nowUnix);
+  showFeedback('batchFeedback', 'Board clock synced to this device.');
+  appendLog(`Sent SetClock (${nowUnix})`);
+});
+
+$('btnProfileConstant').addEventListener('click', () => {
+  if (!isConnectedReady()) return;
+  transport.setProfile(Profile.Constant);
+  appendLog('Sent profile: Constant');
+});
+
+$('btnProfileSchedule').addEventListener('click', () => {
+  if (!isConnectedReady() || !lastSettings || lastSettings.steps.length === 0) return;
+  transport.setProfile(Profile.Schedule);
+  appendLog('Sent profile: Schedule');
+});
+
+$('btnAddStep').addEventListener('click', () => {
+  if (!lastSettings || lastSettings.steps.length >= MAX_STEPS) return;
+  openStepDialog(lastSettings.steps.length);
+});
+
+$('stepForm').addEventListener('submit', (e) => {
+  e.preventDefault();
+  if (!isConnectedReady() || editingStepIdx === null) return;
+  const rawTemp = parseFloat($('inStepTemp').value);
+  const rampH = parseInt($('inStepRamp').value, 10);
+  const holdH = parseInt($('inStepHold').value, 10);
+  const tempC = dispTempToC(rawTemp);
+  if (!Number.isFinite(tempC) || tempC < -10 || tempC > 40) {
+    $('stepErr').textContent = isCelsius()
+      ? 'Temperature must be between -10.0 and 40.0 °C.'
+      : 'Temperature must be between 14.0 and 104.0 °F.';
+    $('stepErr').classList.remove('hidden');
+    $('inStepTemp').focus();
+    return;
+  }
+  if (!Number.isInteger(rampH) || rampH < 0 || rampH > 720) {
+    $('stepErr').textContent = 'Ramp hours must be an integer between 0 and 720.';
+    $('stepErr').classList.remove('hidden');
+    $('inStepRamp').focus();
+    return;
+  }
+  if (!Number.isInteger(holdH) || holdH < 1 || holdH > 2160) {
+    $('stepErr').textContent = 'Hold hours must be an integer between 1 and 2160.';
+    $('stepErr').classList.remove('hidden');
+    $('inStepHold').focus();
+    return;
+  }
+  $('stepErr').classList.add('hidden');
+  transport.setStep(editingStepIdx, tempC, rampH, holdH);
+  appendLog(`Sent step ${editingStepIdx + 1}: ${fmtTempC(tempC)}${unitSym()} (ramp ${rampH}h, hold ${holdH}h)`);
+  stepDialog.close();
+});
+
+// Settings & Tuning events
 $('btnUnits').addEventListener('click', () => {
-  setUnits(getUnits() === 'C' ? 'F' : 'C');
+  const next = isCelsius() ? 'F' : 'C';
+  setUnits(next);
+  tuningDirty = false;
+  if (isConnectedReady()) {
+    transport.setUnits(next === 'C');
+    appendLog(`Synced board units to °${next}`);
+  }
   render();
+});
+
+for (const id of ['inHeatDiff', 'inCoolDiff', 'inHeatDelay', 'inCoolDelay', 'inCrashDefault']) {
+  $(id).addEventListener('input', () => {
+    tuningDirty = true;
+    $('tuningErr').classList.add('hidden');
+    showFeedback('tuningFeedback', '');
+  });
+}
+
+$('tuningForm').addEventListener('submit', (e) => {
+  e.preventDefault();
+  if (!isConnectedReady() || !lastSettings) return;
+  const hDiffC = dispDiffToC(parseFloat($('inHeatDiff').value));
+  const cDiffC = dispDiffToC(parseFloat($('inCoolDiff').value));
+  const hDelay = parseInt($('inHeatDelay').value, 10);
+  const cDelay = parseInt($('inCoolDelay').value, 10);
+  const crashC = dispTempToC(parseFloat($('inCrashDefault').value));
+
+  const hDiffCC = toCC(hDiffC);
+  const cDiffCC = toCC(cDiffC);
+  const crashCC = toCC(crashC);
+
+  if (!Number.isFinite(hDiffC) || hDiffCC < 5 || hDiffCC > 500) {
+    $('tuningErr').textContent = isCelsius()
+      ? 'Heat diff must be between 0.05 and 5.00 °C.'
+      : 'Heat diff must be between 0.1 and 9.0 °F.';
+    $('tuningErr').classList.remove('hidden');
+    $('inHeatDiff').focus();
+    return;
+  }
+  if (!Number.isFinite(cDiffC) || cDiffCC < 5 || cDiffCC > 500) {
+    $('tuningErr').textContent = isCelsius()
+      ? 'Cool diff must be between 0.05 and 5.00 °C.'
+      : 'Cool diff must be between 0.1 and 9.0 °F.';
+    $('tuningErr').classList.remove('hidden');
+    $('inCoolDiff').focus();
+    return;
+  }
+  if (!Number.isInteger(hDelay) || hDelay < 0 || hDelay > 3600) {
+    $('tuningErr').textContent = 'Heat delay must be between 0 and 3600 seconds.';
+    $('tuningErr').classList.remove('hidden');
+    $('inHeatDelay').focus();
+    return;
+  }
+  if (!Number.isInteger(cDelay) || cDelay < 0 || cDelay > 3600) {
+    $('tuningErr').textContent = 'Cool delay must be between 0 and 3600 seconds.';
+    $('tuningErr').classList.remove('hidden');
+    $('inCoolDelay').focus();
+    return;
+  }
+  if (!Number.isFinite(crashC) || crashCC < -500 || crashCC > 1500) {
+    $('tuningErr').textContent = isCelsius()
+      ? 'Cold crash default must be between -5.0 and 15.0 °C.'
+      : 'Cold crash default must be between 23.0 and 59.0 °F.';
+    $('tuningErr').classList.remove('hidden');
+    $('inCrashDefault').focus();
+    return;
+  }
+
+  $('tuningErr').classList.add('hidden');
+  transport.setTuning(Tuning.HeatDiff, hDiffCC);
+  transport.setTuning(Tuning.CoolDiff, cDiffCC);
+  transport.setTuning(Tuning.HeatDelay, hDelay);
+  transport.setTuning(Tuning.CoolDelay, cDelay);
+  transport.setTuning(Tuning.CrashDefault, crashCC);
+  tuningDirty = false;
+  showFeedback('tuningFeedback', 'Tuning parameters saved to board.');
+  appendLog(`Sent tuning: diff ${hDiffCC}/${cDiffCC} cC, delay ${hDelay}/${cDelay} s, crash ${crashCC} cC`);
+});
+
+$('btnFactoryReset').addEventListener('click', () => {
+  if (!isConnectedReady()) return;
+  resetDialog.showModal();
+  $('btnCancelReset').focus();
+});
+
+$('btnConfirmReset').addEventListener('click', () => {
+  if (!isConnectedReady()) {
+    resetDialog.close();
+    return;
+  }
+  let resetId = 1 + Math.floor(Math.random() * 65535);
+  if (lastState && resetId === lastState.resetId) {
+    resetId = (resetId % 65535) + 1;
+  }
+  pendingResetId = resetId;
+  localTargetF = null;
+  resetDialog.close();
+  appendLog(`Sent FactoryReset (id=${resetId})`);
+  showFeedback('resetFeedback', 'Factory reset sent to board…');
+  transport.factoryReset(resetId);
 });
 
 $('btnSaveBroker').addEventListener('click', () => {

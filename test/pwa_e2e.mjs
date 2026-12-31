@@ -407,6 +407,168 @@ async function run() {
     const targetBackF = (await page.textContent('#targetVal'))?.trim() || '';
     check(targetBackF === targetMinusText, `units toggled back to °F (${targetBackF})`);
 
+    // M3 Dial parity: batch/day pill, 12h auto-scaled history chart, Ferment | Cold Crash | Pause
+    const batchPill0 = (await page.textContent('#batchPill'))?.trim() || '';
+    check(batchPill0.includes('Day 3') && batchPill0.includes('West Coast IPA'), `batch/day pill shows Demo batch ("${batchPill0}")`);
+
+    const histInfo = await page.evaluate(() => {
+      const svg = document.querySelector('#sparkWrap svg.spark-svg');
+      const meta = document.getElementById('sparkMeta')?.textContent?.trim() || '';
+      return {
+        exists: Boolean(svg),
+        polylinePts: svg?.querySelector('polyline')?.getAttribute('points')?.trim().split(/\s+/).length || 0,
+        yLabels: svg ? svg.querySelectorAll('text').length : 0,
+        meta,
+      };
+    });
+    check(
+      histInfo.exists && histInfo.polylinePts >= 72 && histInfo.yLabels >= 2 && histInfo.meta.includes('12.0 h'),
+      `12h history chart rendered (${histInfo.polylinePts} pts, ${histInfo.yLabels} Y labels, "${histInfo.meta}")`
+    );
+
+    await page.click('#btnModeCrash');
+    const crashState = await page.evaluate(() => ({
+      vs: document.body.dataset.vs,
+      crashPressed: document.getElementById('btnModeCrash')?.getAttribute('aria-pressed'),
+      target: document.getElementById('targetVal')?.textContent?.trim() || '',
+    }));
+    check(
+      crashState.vs === 'crash' && crashState.crashPressed === 'true' && crashState.target === '34.0°F',
+      `Cold Crash mode activated (vs=${crashState.vs}, target=${crashState.target})`
+    );
+
+    await page.click('#btnModePause');
+    const pauseState = await page.evaluate(() => ({
+      vs: document.body.dataset.vs,
+      pausePressed: document.getElementById('btnModePause')?.getAttribute('aria-pressed'),
+      dialText: document.querySelector('#dialHero svg.dial-svg')?.textContent?.replace(/\s+/g, ' ').trim() || '',
+    }));
+    check(
+      pauseState.vs === 'pause' && pauseState.pausePressed === 'true' && pauseState.dialText.includes('PAUSED'),
+      `Pause mode activated (vs=${pauseState.vs})`
+    );
+
+    await page.click('#btnModeFerment');
+    const fermPressed = await page.getAttribute('#btnModeFerment', 'aria-pressed');
+    check(fermPressed === 'true', 'Ferment mode resumed cleanly');
+
+    // M3 Schedule tab: Constant/Schedule toggle, step add/edit/remove, batch & clock
+    await page.click('button.nav-tab[data-view="schedule"]');
+    await page.waitForSelector('#viewSchedule:not(.hidden)', { timeout: 5000 });
+    const ovSchedule = await hasNoHorizontalOverflow(page);
+    check(ovSchedule.ok, `Schedule tab has no horizontal overflow (${ovSchedule.scrollWidth} <= ${ovSchedule.innerWidth})`);
+
+    const sched0 = await page.evaluate(() => ({
+      countText: document.getElementById('stepsCountLabel')?.textContent?.trim() || '',
+      cards: document.querySelectorAll('#stepList .step-card').length,
+      activeCards: document.querySelectorAll('#stepList .step-card[aria-current="step"]').length,
+      schedPressed: document.getElementById('btnProfileSchedule')?.getAttribute('aria-pressed'),
+    }));
+    check(
+      sched0.cards === 3 && sched0.activeCards === 1 && sched0.schedPressed === 'true',
+      `Schedule tab loaded 3 demo steps with active step highlight (${sched0.countText})`
+    );
+
+    await page.click('#btnProfileConstant');
+    const constPressed = await page.getAttribute('#btnProfileConstant', 'aria-pressed');
+    check(constPressed === 'true', 'Profile toggled to Constant');
+    await page.click('#btnProfileSchedule');
+    const schedPressedAgain = await page.getAttribute('#btnProfileSchedule', 'aria-pressed');
+    check(schedPressedAgain === 'true', 'Profile toggled back to Schedule');
+
+    // Add a 4th step via #stepDialog, then remove it
+    await page.click('#btnAddStep');
+    const stepDlgOpen = await page.evaluate(() => document.getElementById('stepDialog')?.open === true);
+    check(stepDlgOpen, 'Add Step <dialog> opened cleanly');
+    await page.fill('#inStepTemp', '36.0');
+    await page.fill('#inStepRamp', '6');
+    await page.fill('#inStepHold', '24');
+    await page.click('#stepForm button[type="submit"]');
+    const afterAddStep = await page.evaluate(() => ({
+      open: document.getElementById('stepDialog')?.open === true,
+      cards: document.querySelectorAll('#stepList .step-card').length,
+      lastText: document.querySelector('#stepList .step-card:last-child')?.textContent?.replace(/\s+/g, ' ').trim() || '',
+    }));
+    check(
+      !afterAddStep.open && afterAddStep.cards === 4 && afterAddStep.lastText.includes('36.0°F') && afterAddStep.lastText.includes('Hold 24 h'),
+      `Added 4th schedule step ("${afterAddStep.lastText}")`
+    );
+
+    await page.click('#stepList .step-card:last-child button[aria-label="Remove step 4"]');
+    const cardsAfterDel = await page.locator('#stepList .step-card').count();
+    check(cardsAfterDel === 3, `Removed 4th schedule step (count=${cardsAfterDel})`);
+
+    // Batch name + Start Day 1 + Sync Clock
+    await page.fill('#inBatchName', 'Czech Pilsner');
+    await page.click('#btnSaveBatch');
+    await page.click('#btnStartDay1');
+    await page.click('#btnSyncClock');
+    const batchAfter = await page.evaluate(() => ({
+      current: document.getElementById('batchCurrent')?.textContent?.trim() || '',
+      day: document.getElementById('schedDayMeta')?.textContent?.trim() || '',
+      feedback: document.getElementById('batchFeedback')?.textContent?.trim() || '',
+    }));
+    check(
+      batchAfter.current === 'Czech Pilsner' && batchAfter.day === 'Day 1' && batchAfter.feedback.includes('clock synced'),
+      `Batch/Day/Clock updated ("${batchAfter.current}", "${batchAfter.day}")`
+    );
+
+    // M3 Settings tab: Controller Tuning + Factory Reset confirmation dialog
+    await page.click('button.nav-tab[data-view="settings"]');
+    await page.waitForSelector('#viewSettings:not(.hidden)', { timeout: 5000 });
+    await page.fill('#inHeatDiff', '1.0');
+    await page.fill('#inCoolDiff', '1.2');
+    await page.fill('#inHeatDelay', '120');
+    await page.fill('#inCoolDelay', '240');
+    await page.fill('#inCrashDefault', '33.0');
+    await page.click('#btnSaveTuning');
+    const tuningSaved = await page.evaluate(() => ({
+      feedback: document.getElementById('tuningFeedback')?.textContent?.trim() || '',
+      coolDelay: document.getElementById('inCoolDelay')?.value || '',
+      crashDef: document.getElementById('inCrashDefault')?.value || '',
+    }));
+    check(
+      tuningSaved.feedback.includes('saved') && tuningSaved.coolDelay === '240' && tuningSaved.crashDef === '33.0',
+      `Controller tuning saved (${tuningSaved.feedback}, coolDelay=${tuningSaved.coolDelay}s)`
+    );
+
+    // Factory Reset modal: verify message, cancel once, then confirm
+    await page.click('#btnFactoryReset');
+    const resetDlgInfo = await page.evaluate(() => {
+      const dlg = document.getElementById('resetDialog');
+      return {
+        open: dlg?.open === true,
+        mentionsWifiKey: (dlg?.textContent || '').includes('Wi-Fi') && (dlg?.textContent || '').includes('pairing key'),
+      };
+    });
+    check(resetDlgInfo.open && resetDlgInfo.mentionsWifiKey, 'Factory Reset <dialog> opened and notes Wi-Fi & pairing key stay intact');
+    await page.click('#btnCancelReset');
+    const resetCancelled = await page.evaluate(() => document.getElementById('resetDialog')?.open === false);
+    check(resetCancelled, 'Factory Reset <dialog> closes cleanly on Cancel');
+
+    await page.click('#btnFactoryReset');
+    await page.click('#btnConfirmReset');
+    const afterReset = await page.evaluate(() => ({
+      open: document.getElementById('resetDialog')?.open === false,
+      feedback: document.getElementById('resetFeedback')?.textContent?.trim() || '',
+      coolDelay: document.getElementById('inCoolDelay')?.value || '',
+    }));
+    check(
+      afterReset.open && afterReset.feedback.includes('factory defaults') && afterReset.coolDelay === '180',
+      `Factory Reset confirmed and restored defaults ("${afterReset.feedback}")`
+    );
+
+    await page.click('button.nav-tab[data-view="schedule"]');
+    const stepsAfterReset = (await page.textContent('#stepsCountLabel'))?.trim() || '';
+    const batchAfterReset = (await page.textContent('#batchCurrent'))?.trim() || '';
+    check(
+      stepsAfterReset === '0 of 8 steps' && batchAfterReset === 'Manual',
+      `Factory Reset cleared schedule & batch (${stepsAfterReset}, batch="${batchAfterReset}")`
+    );
+
+    await page.click('button.nav-tab[data-view="dial"]');
+    await page.waitForSelector('#viewDial:not(.hidden)', { timeout: 5000 });
+
     // Header board switcher popover opens & closes
     await page.click('#switcherBtn');
     const popOpened = await isPopoverOpen(page, '#switcherPopover');

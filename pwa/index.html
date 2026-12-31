@@ -52,6 +52,10 @@
 
         <div id="dialLive" class="stack hidden">
           <div class="dial-section">
+            <div class="batch-bar">
+              <span id="batchPill" class="batch-pill">Day 1 · Manual</span>
+              <span id="schedPill" class="batch-pill batch-pill-accent hidden"></span>
+            </div>
             <div id="dialHero"></div>
             <div class="target-row">
               <button type="button" id="btnMinus" class="round-btn" aria-label="Decrease target temperature" disabled>−</button>
@@ -61,7 +65,12 @@
               </div>
               <button type="button" id="btnPlus" class="round-btn" aria-label="Increase target temperature" disabled>+</button>
             </div>
-            <div class="row" style="justify-content: center;">
+            <div class="seg-control" role="group" aria-label="Operating mode">
+              <button type="button" id="btnModeFerment" class="seg-btn" aria-pressed="true" disabled>Ferment</button>
+              <button type="button" id="btnModeCrash" class="seg-btn" aria-pressed="false" disabled>Cold Crash</button>
+              <button type="button" id="btnModePause" class="seg-btn" aria-pressed="false" disabled>Pause</button>
+            </div>
+            <div class="row" style="justify-content: center; margin-top: 12px;">
               <button type="button" id="btnReconnect" class="btn-ghost btn-sm">Reconnect</button>
             </div>
           </div>
@@ -74,10 +83,10 @@
             </div>
           </section>
 
-          <section class="card" aria-label="Session temperature trend">
+          <section class="card" aria-label="Temperature history">
             <div class="row between" style="margin-bottom: 6px;">
-              <span class="eyebrow">Live trend</span>
-              <span id="sparkMeta" class="mute">Collecting live readings…</span>
+              <span class="eyebrow">Temperature history</span>
+              <span id="sparkMeta" class="mute num">Waiting for history…</span>
             </div>
             <div id="sparkWrap"></div>
           </section>
@@ -101,6 +110,61 @@
         </div>
       </section>
 
+      <section id="viewSchedule" class="stack hidden" aria-label="Fermentation schedule">
+        <div class="row between" style="margin-top: 8px;">
+          <h2>Schedule &amp; Batch</h2>
+          <span id="schedDayMeta" class="mute num">Day –</span>
+        </div>
+
+        <div id="schedOfflineNote" class="card mute hidden">
+          Connect to a board to view and edit its batch and fermentation schedule.
+        </div>
+
+        <form id="batchForm" class="card stack" aria-labelledby="batchCardHeading">
+          <div class="row between">
+            <strong id="batchCardHeading">Batch &amp; Clock</strong>
+            <span id="batchCurrent" class="mute">Manual</span>
+          </div>
+          <div>
+            <label for="inBatchName">Batch name (up to 15 UTF-8 bytes)</label>
+            <div class="inline-form">
+              <input id="inBatchName" name="batch" type="text" maxlength="15" autocomplete="off" placeholder="West Coast IPA">
+              <button type="submit" id="btnSaveBatch" class="btn-primary btn-sm" disabled>Save</button>
+            </div>
+          </div>
+          <div class="row">
+            <button type="button" id="btnStartDay1" class="btn-ghost btn-sm" disabled>Start Day 1</button>
+            <button type="button" id="btnSyncClock" class="btn-ghost btn-sm" disabled>Sync Clock</button>
+          </div>
+          <p id="batchFeedback" class="feedback hidden" role="status" aria-live="polite"></p>
+        </form>
+
+        <div class="card stack">
+          <div class="row between">
+            <div>
+              <strong>Fermentation profile</strong>
+              <p id="profileHint" class="mute">Hold a manual target or follow scheduled steps.</p>
+            </div>
+          </div>
+          <div class="seg-control" role="group" aria-label="Fermentation profile">
+            <button type="button" id="btnProfileConstant" class="seg-btn" aria-pressed="true" disabled>Constant</button>
+            <button type="button" id="btnProfileSchedule" class="seg-btn" aria-pressed="false" disabled>Schedule</button>
+          </div>
+          <p id="overrideNote" class="mute hidden">Dial target is overriding the active step until the next step starts.</p>
+        </div>
+
+        <div class="card stack">
+          <div class="row between">
+            <div>
+              <strong>Schedule steps</strong>
+              <p id="stepsCountLabel" class="mute">0 of 8 steps</p>
+            </div>
+            <button type="button" id="btnAddStep" class="btn-primary btn-sm" disabled>+ Add step</button>
+          </div>
+          <div id="stepList" class="stack"></div>
+        </div>
+      </section>
+
       <section id="viewAll" class="stack hidden" aria-label="Saved boards">
         <div class="row between" style="margin-top: 8px;">
           <h2>Saved Boards</h2>
@@ -115,10 +179,44 @@
         <div class="card row between">
           <div>
             <strong>Display units</strong>
-            <p class="mute">Applies to dial, setpoint, and trend.</p>
+            <p class="mute">Applies to dial, schedule, tuning, and syncs to board.</p>
           </div>
           <button type="button" id="btnUnits" class="btn-ghost btn-sm">°F Fahrenheit</button>
         </div>
+
+        <form id="tuningForm" class="card stack" aria-labelledby="tuningHeading">
+          <div>
+            <strong id="tuningHeading">Controller tuning</strong>
+            <p class="mute">Hysteresis differentials, compressor/heater delays, and cold crash default.</p>
+          </div>
+          <div class="tuning-grid">
+            <div>
+              <label for="inHeatDiff" id="lblHeatDiff">Heat diff (°F)</label>
+              <input id="inHeatDiff" name="heatDiff" type="number" inputmode="decimal" step="0.1" required>
+            </div>
+            <div>
+              <label for="inCoolDiff" id="lblCoolDiff">Cool diff (°F)</label>
+              <input id="inCoolDiff" name="coolDiff" type="number" inputmode="decimal" step="0.1" required>
+            </div>
+            <div>
+              <label for="inHeatDelay">Heat delay (s)</label>
+              <input id="inHeatDelay" name="heatDelay" type="number" inputmode="numeric" min="0" max="3600" step="1" required>
+            </div>
+            <div>
+              <label for="inCoolDelay">Cool delay (s)</label>
+              <input id="inCoolDelay" name="coolDelay" type="number" inputmode="numeric" min="0" max="3600" step="1" required>
+            </div>
+            <div class="tuning-span">
+              <label for="inCrashDefault" id="lblCrashDefault">Cold crash default (°F)</label>
+              <input id="inCrashDefault" name="crashDefault" type="number" inputmode="decimal" step="0.1" required>
+            </div>
+          </div>
+          <p id="tuningErr" class="err hidden" role="alert"></p>
+          <p id="tuningFeedback" class="feedback hidden" role="status" aria-live="polite"></p>
+          <div class="row">
+            <button type="submit" id="btnSaveTuning" class="btn-primary btn-sm" disabled>Save tuning</button>
+          </div>
+        </form>
 
         <div id="curBoardRow" class="card stack hidden">
           <div>
@@ -152,6 +250,17 @@
           </div>
           <a href="./setup.html" class="link-btn btn-ghost btn-sm">Open →</a>
         </div>
+
+        <div id="resetCard" class="card stack">
+          <div>
+            <strong>Controller maintenance</strong>
+            <p class="mute">Factory reset restores targets, schedule, tuning, and batch name. Wi-Fi and pairing key stay intact.</p>
+          </div>
+          <p id="resetFeedback" class="feedback hidden" role="status" aria-live="polite"></p>
+          <div class="row">
+            <button type="button" id="btnFactoryReset" class="btn-danger btn-sm" disabled>Factory Reset Board…</button>
+          </div>
+        </div>
       </section>
     </main>
 
@@ -160,6 +269,10 @@
         <button type="button" class="nav-tab" data-view="dial" aria-current="page">
           <span class="nav-icon" aria-hidden="true">◎</span>
           <span>Dial</span>
+        </button>
+        <button type="button" class="nav-tab" data-view="schedule">
+          <span class="nav-icon" aria-hidden="true">◷</span>
+          <span>Schedule</span>
         </button>
         <button type="button" class="nav-tab" data-view="all">
           <span class="nav-icon" aria-hidden="true">☷</span>
@@ -206,6 +319,35 @@
       <p id="shareQrErr" class="err hidden" role="alert"></p>
       <div class="modal-actions">
         <button type="button" id="btnCloseShare" class="btn-primary">Done</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="stepDialog" class="modal" closedby="any" aria-labelledby="stepDialogTitle">
+    <form id="stepForm" class="modal-body">
+      <h2 id="stepDialogTitle">Edit Schedule Step</h2>
+      <label for="inStepTemp" id="lblStepTemp">Target temperature (°F)</label>
+      <input id="inStepTemp" name="temp" type="number" inputmode="decimal" step="0.1" required>
+      <label for="inStepRamp">Ramp duration (hours, 0 = jump immediately)</label>
+      <input id="inStepRamp" name="ramp" type="number" inputmode="numeric" min="0" max="720" step="1" required>
+      <label for="inStepHold">Hold duration (hours, 1–2160)</label>
+      <input id="inStepHold" name="hold" type="number" inputmode="numeric" min="1" max="2160" step="1" required>
+      <p id="stepErr" class="err hidden" role="alert"></p>
+      <div class="modal-actions">
+        <button type="button" id="btnCancelStep" class="btn-ghost">Cancel</button>
+        <button type="submit" class="btn-primary">Save Step</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="resetDialog" class="modal" closedby="any" aria-labelledby="resetDialogTitle">
+    <div class="modal-body stack">
+      <h2 id="resetDialogTitle">Factory Reset Controller?</h2>
+      <p class="mute">This resets all setpoints, fermentation schedule steps, tuning parameters, and the batch name back to factory defaults, and restarts Day 1.</p>
+      <p class="mute"><strong>Wi-Fi credentials and your pairing key stay intact</strong> — you will not need to re-pair this phone.</p>
+      <div class="modal-actions">
+        <button type="button" id="btnCancelReset" class="btn-ghost">Cancel</button>
+        <button type="button" id="btnConfirmReset" class="btn-danger">Factory Reset</button>
       </div>
     </div>
   </dialog>

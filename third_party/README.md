@@ -34,7 +34,9 @@ GCM backends omitted).
   to `sizeof(buf) - 1` to prevent stack overflow on long lines and validate prefix/length on
   `a=fingerprint:sha-256 ` and `a=ice-ufrag:` to prevent out-of-bounds stack reads on short lines;
   transition to `PEER_CONNECTION_CLOSED` when `dtls_srtp_read()` returns
-  `MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY`.
+  `MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY`; added `peer_connection_datachannel_send_binary_sid()` (and
+  declaration in `peer_connection.h`) so a single DataChannel can send `PPID_BINARY` (53) `wire_v1`
+  frames alongside `PPID_STRING` (51) JSON auth/ping frames.
 - `libpeer/src/peer_signaling.c`: zero `g_ps` at the start of `peer_signaling_connect()` and
   validate URL/path parsing; use `cJSON_ParseWithLength(msg, size)` on MQTT payloads; fix upstream
   `!item && !cJSON_Is...` boolean typos to `!item || !cJSON_Is...` to prevent NULL dereference on
