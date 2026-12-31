@@ -5,6 +5,7 @@
  *   - All Boards overview + Settings/Diagnostics + native <dialog closedby="any"> modals
  */
 
+import { drawQr } from './qr.js';
 import {
   DEFAULT_BROKER,
   getActiveBoardId,
@@ -12,6 +13,7 @@ import {
   getBroker,
   getUnits,
   isValidBoardId,
+  isValidBoardKey,
   isValidBrokerUrl,
   removeBoard,
   setActiveBoardId,
@@ -38,9 +40,12 @@ if ('serviceWorker' in navigator && window.isSecureContext) {
 
 // State
 const query = new URLSearchParams(location.search);
+const RETRY_DELAYS_MS = [1500, 3000, 5000];
 let view = 'dial'; // dial | all | settings
 let transport = null;
 let connGen = 0;
+let retryCount = 0;
+let retryTimer = null;
 let lastState = null;
 let localTargetF = null;
 let lastNudgeAt = 0;
@@ -51,12 +56,37 @@ let diag = { pathText: '–', pathLan: false, pathRelay: false, sig: '–', conn
 let logs = [];
 const tBoot = performance.now();
 
-// Seed board from ?id=... or ?demo=1 (?broker= is session-only; never overwrites saved broker)
-const qId = (query.get('id') || '').trim();
+// Seed board from URL fragment (#id=...&k=...) or query (?id=... / ?demo=1)
+// ?broker= is session-only; never overwrites saved broker.
 const qBroker = (query.get('broker') || '').trim();
 let sessionBroker = (qBroker && isValidBrokerUrl(qBroker)) ? qBroker : '';
-if (qId && isValidBoardId(qId)) upsertBoard(qId);
-else if (query.get('demo') === '1') upsertBoard('demo-0001', 'Demo Fermenter');
+
+function importFromHash() {
+  const rawHash = location.hash.startsWith('#') ? location.hash.slice(1) : '';
+  if (!rawHash) return false;
+  const hashParams = new URLSearchParams(rawHash);
+  const hId = (hashParams.get('id') || '').trim();
+  const hKey = (hashParams.get('k') || '').trim();
+  let imported = false;
+  if (hId && isValidBoardId(hId)) {
+    upsertBoard(hId, '', isValidBoardKey(hKey) ? hKey : '');
+    imported = true;
+  }
+  if (hashParams.has('k') || hashParams.has('id')) {
+    try {
+      const cleanUrl = `${location.pathname}${location.search}`;
+      history.replaceState(null, '', cleanUrl);
+    } catch { /* ignore */ }
+  }
+  return imported;
+}
+
+const importedHash = importFromHash();
+const qId = (query.get('id') || '').trim();
+if (!importedHash) {
+  if (qId && isValidBoardId(qId)) upsertBoard(qId);
+  else if (query.get('demo') === '1') upsertBoard('demo-0001', 'Demo Fermenter');
+}
 
 function effectiveBroker() {
   return sessionBroker || getBroker();
@@ -189,7 +219,15 @@ function buildSparkSvg(samples, targetF, hi) {
 
 /* ---------------- Connection lifecycle ---------------- */
 
+function cancelRetry() {
+  if (retryTimer) {
+    clearTimeout(retryTimer);
+    retryTimer = null;
+  }
+}
+
 function disconnect() {
+  cancelRetry();
   connGen += 1;
   if (transport) {
     transport.close();
@@ -197,7 +235,32 @@ function disconnect() {
   }
 }
 
-function connectActive() {
+function scheduleRetry(reason) {
+  if (document.visibilityState === 'hidden') return false;
+  const board = activeBoard();
+  if (!board || board.id === 'demo-0001') return false;
+  if (retryTimer) return true;
+  if (retryCount >= RETRY_DELAYS_MS.length) return false;
+
+  const delay = RETRY_DELAYS_MS[retryCount];
+  retryCount += 1;
+  const attempt = retryCount;
+  connStatus = { kind: 'reconnecting', label: 'Reconnecting…' };
+  appendLog(`${reason} — reconnecting in ${(delay / 1000).toFixed(1)} s (${attempt}/${RETRY_DELAYS_MS.length})…`);
+  renderStatusPill();
+  if (view === 'dial') renderDialArea();
+  if (view === 'all') renderAllBoards();
+
+  retryTimer = setTimeout(() => {
+    retryTimer = null;
+    if (document.visibilityState === 'hidden') return;
+    connectActive({ keepRetryCount: true });
+  }, delay);
+  return true;
+}
+
+function connectActive(opts = {}) {
+  if (!opts.keepRetryCount) retryCount = 0;
   disconnect();
   const gen = ++connGen;
   const board = activeBoard();
@@ -215,10 +278,31 @@ function connectActive() {
 
   const callbacks = {
     boardId: board.id,
+    boardKey: board.key || '',
     broker: effectiveBroker(),
     useStun: query.get('stun') !== '0',
     onStatus: (kind, label) => {
       if (gen !== connGen) return;
+      if (kind === 'connected') {
+        cancelRetry();
+        retryCount = 0;
+      } else if (kind === 'auth') {
+        // Non-retryable authentication failure — never spin in auto-retry loop
+        cancelRetry();
+        retryCount = 0;
+        transport = null;
+      } else if (kind === 'error' || kind === 'closed') {
+        if (kind === 'closed' || (transport && transport.closed)) {
+          transport = null;
+        }
+        if (scheduleRetry(label)) return;
+      } else if (kind === 'signaling' && retryCount > 0 && label === 'Signaling…') {
+        connStatus = { kind: 'reconnecting', label: 'Reconnecting…' };
+        renderStatusPill();
+        if (view === 'dial') renderDialArea();
+        if (view === 'all') renderAllBoards();
+        return;
+      }
       connStatus = { kind, label };
       renderStatusPill();
       if (view === 'dial') renderDialArea();
@@ -253,6 +337,30 @@ function connectActive() {
   render();
 }
 
+function handleBackground() {
+  const board = activeBoard();
+  if (!board || board.id === 'demo-0001') return;
+  if (!transport && !retryTimer) return;
+  appendLog('App backgrounded — closing connection cleanly');
+  disconnect();
+  if (connStatus.kind !== 'auth') {
+    connStatus = { kind: 'idle', label: 'Paused' };
+    renderStatusPill();
+    if (view === 'dial') renderDialArea();
+    if (view === 'all') renderAllBoards();
+  }
+}
+
+function handleForeground() {
+  const board = activeBoard();
+  if (!board || board.id === 'demo-0001') return;
+  if (connStatus.kind === 'auth') return;
+  if (connStatus.kind === 'reconnecting' && retryTimer) return;
+  if (transport && !transport.closed && (connStatus.kind === 'connected' || connStatus.kind === 'signaling')) return;
+  appendLog('App resumed — reconnecting…');
+  connectActive();
+}
+
 function nudgeTarget(deltaStep) {
   if (!transport || !lastState) return;
   const isC = getUnits() === 'C';
@@ -272,8 +380,8 @@ function renderStatusPill() {
   const pill = $('statusPill');
   const txt = $('statusText');
   const cls = connStatus.kind === 'connected' ? 'ok'
-    : connStatus.kind === 'signaling' ? 'warn'
-      : connStatus.kind === 'error' ? 'bad' : '';
+    : (connStatus.kind === 'signaling' || connStatus.kind === 'reconnecting') ? 'warn'
+      : (connStatus.kind === 'error' || connStatus.kind === 'auth') ? 'bad' : '';
   pill.className = `pill${cls ? ' ' + cls : ''}`;
   txt.textContent = connStatus.label;
 }
@@ -329,7 +437,18 @@ function renderDialArea() {
   const ready = connStatus.kind === 'connected' && !!lastState;
   $('btnMinus').disabled = !ready;
   $('btnPlus').disabled = !ready;
-  $('btnReconnect').textContent = connStatus.kind === 'error' ? 'Retry connection' : 'Reconnect';
+  $('btnReconnect').textContent = (connStatus.kind === 'error' || connStatus.kind === 'auth') ? 'Retry connection' : 'Reconnect';
+
+  const authBanner = $('authHelp');
+  if (authBanner) {
+    const isAuthErr = connStatus.kind === 'auth';
+    authBanner.classList.toggle('hidden', !isAuthErr);
+    if (isAuthErr) {
+      $('authHelpText').textContent = connStatus.label === 'Auth denied'
+        ? 'Pairing key was rejected by this board. Re-scan the QR code from USB Setup or another paired phone, or enter the updated key.'
+        : 'This board requires a pairing key. Scan the QR code from USB Setup or another paired phone, or enter the key manually.';
+    }
+  }
 
   $('sparkWrap').innerHTML = buildSparkSvg(historyF, spF, vs.hi);
   $('sparkMeta').textContent = historyF.length > 1
@@ -430,6 +549,12 @@ function renderSettings() {
   if (cur) {
     $('curBoardLabel').textContent = `${cur.name} (${cur.id})`;
   }
+  const hasKey = Boolean(cur && cur.key && isValidBoardKey(cur.key));
+  const shareBtn = $('btnShareQr');
+  if (shareBtn) {
+    shareBtn.classList.toggle('hidden', !hasKey);
+    shareBtn.disabled = !hasKey;
+  }
 }
 
 function renderLive() {
@@ -496,28 +621,61 @@ if (hasPopover) {
   });
 }
 
-const addDialog = $('addDialog');
-// Mandatory fallback for browsers without <dialog closedby="any"> (Safari)
-if (!('closedBy' in HTMLDialogElement.prototype)) {
-  addDialog.addEventListener('click', (event) => {
-    if (event.target !== addDialog) return;
-    const rect = addDialog.getBoundingClientRect();
-    const inside = rect.top <= event.clientY && event.clientY <= rect.top + rect.height
-      && rect.left <= event.clientX && event.clientX <= rect.left + rect.width;
-    if (!inside) addDialog.close();
-  });
+function installDialogBackdropFallback(dialog) {
+  // Mandatory fallback for browsers without <dialog closedby="any"> (Safari)
+  if (!('closedBy' in HTMLDialogElement.prototype)) {
+    dialog.addEventListener('click', (event) => {
+      if (event.target !== dialog) return;
+      const rect = dialog.getBoundingClientRect();
+      const inside = rect.top <= event.clientY && event.clientY <= rect.top + rect.height
+        && rect.left <= event.clientX && event.clientX <= rect.left + rect.width;
+      if (!inside) dialog.close();
+    });
+  }
 }
 
-function openAddDialog(prefill = null) {
+const addDialog = $('addDialog');
+const shareDialog = $('shareDialog');
+installDialogBackdropFallback(addDialog);
+installDialogBackdropFallback(shareDialog);
+
+addDialog.addEventListener('close', () => {
+  $('inBoardKey').value = '';
+});
+
+function openAddDialog(prefill = null, focusKey = false) {
   closeSwitcher();
-  $('addDialogTitle').textContent = prefill ? 'Rename Board' : 'Add BrewDial Board';
+  $('addDialogTitle').textContent = prefill ? 'Edit Board' : 'Add BrewDial Board';
   $('inBoardId').value = prefill ? prefill.id : '';
   $('inBoardId').readOnly = Boolean(prefill);
   $('inBoardName').value = prefill ? prefill.name : '';
+  $('inBoardKey').value = '';
+  $('inBoardKey').placeholder = (prefill && prefill.key)
+    ? 'Saved (leave blank to keep)'
+    : '43-char key from USB Setup';
   $('addErr').classList.add('hidden');
   $('addErr').textContent = '';
   addDialog.showModal();
-  (prefill ? $('inBoardName') : $('inBoardId')).focus();
+  if (focusKey) $('inBoardKey').focus();
+  else (prefill ? $('inBoardName') : $('inBoardId')).focus();
+}
+
+function openShareDialog(board) {
+  if (!board || !board.key || !isValidBoardKey(board.key)) return;
+  closeSwitcher();
+  $('shareBoardMeta').textContent = `${board.name} · ${board.id}`;
+  $('shareQrErr').classList.add('hidden');
+  $('shareQrErr').textContent = '';
+  const base = new URL('./', location.href).href;
+  const shareUrl = `${base}#id=${encodeURIComponent(board.id)}&k=${encodeURIComponent(board.key)}`;
+  try {
+    drawQr($('shareQrCanvas'), shareUrl);
+  } catch (err) {
+    $('shareQrErr').textContent = `Could not generate QR code: ${err.message}`;
+    $('shareQrErr').classList.remove('hidden');
+  }
+  shareDialog.showModal();
+  $('btnCloseShare').focus();
 }
 
 /* ---------------- Wire events ---------------- */
@@ -535,22 +693,39 @@ $('btnEmptyDemo').addEventListener('click', () => {
 $('btnPopoverAdd').addEventListener('click', () => openAddDialog());
 $('btnAllAdd').addEventListener('click', () => openAddDialog());
 $('btnCancelAdd').addEventListener('click', () => addDialog.close());
+$('btnCloseShare').addEventListener('click', () => shareDialog.close());
+$('btnShareQr').addEventListener('click', () => {
+  const cur = activeBoard();
+  if (cur) openShareDialog(cur);
+});
+$('btnEnterKey').addEventListener('click', () => {
+  const cur = activeBoard();
+  if (cur) openAddDialog(cur, true);
+});
 
 $('addForm').addEventListener('submit', (e) => {
   e.preventDefault();
   const id = $('inBoardId').value.trim();
   const name = $('inBoardName').value.trim();
+  const key = $('inBoardKey').value.trim();
   if (!isValidBoardId(id)) {
     $('addErr').textContent = 'Board ID may only contain letters, numbers, hyphens, and underscores (1–64 chars).';
     $('addErr').classList.remove('hidden');
     $('inBoardId').focus();
     return;
   }
+  if (key && !isValidBoardKey(key)) {
+    $('addErr').textContent = 'Pairing key must be 43 base64url characters (letters, numbers, - and _).';
+    $('addErr').classList.remove('hidden');
+    $('inBoardKey').focus();
+    return;
+  }
   $('addErr').classList.add('hidden');
   const prevId = getActiveBoardId();
-  upsertBoard(id, name);
+  upsertBoard(id, name, key);
+  $('inBoardKey').value = '';
   addDialog.close();
-  if (id === prevId && transport) {
+  if (id === prevId && !key && transport && connStatus.kind !== 'auth') {
     render();
   } else {
     view = 'dial';
@@ -598,6 +773,24 @@ document.querySelectorAll('.nav-tab').forEach((btn) => {
   });
 });
 
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') handleBackground();
+  else if (document.visibilityState === 'visible') handleForeground();
+});
+window.addEventListener('pagehide', handleBackground);
+window.addEventListener('pageshow', (e) => {
+  if (e.persisted) handleForeground();
+});
+window.addEventListener('hashchange', () => {
+  if (importFromHash()) {
+    view = 'dial';
+    connectActive();
+  }
+});
+
 // Boot
 render();
-if (activeBoard()) connectActive();
+const initialBoard = activeBoard();
+if (initialBoard && (initialBoard.id === 'demo-0001' || document.visibilityState !== 'hidden')) {
+  connectActive();
+}

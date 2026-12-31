@@ -30,9 +30,18 @@ let boardInfo = null;
 const defaultBase = new URL('./', location.href).href;
 $('inBase').value = localStorage.getItem('brewdial.setup.base') || defaultBase;
 
+const BOARD_KEY_RE = /^[A-Za-z0-9_-]{43}$/;
+
+export function redactSerialLine(line) {
+  if (typeof line !== 'string') return '';
+  let out = line.replace(/("(?:key|pass)"\s*:\s*")([^"\\]*(?:\\.[^"\\]*)*)(")/gi, '$1••••••••$3');
+  out = out.replace(/([#&?]k=)([A-Za-z0-9_-]{8,})/g, '$1••••••••');
+  return out;
+}
+
 const serLines = [];
 function log(line) {
-  serLines.push(line);
+  serLines.push(redactSerialLine(String(line ?? '')));
   if (serLines.length > 200) serLines.shift();
   const el = $('serLog');
   el.textContent = serLines.join('\n');
@@ -84,9 +93,9 @@ async function readLoop() {
 async function sendCmd(obj, timeoutMs = 4000) {
   if (!writer) throw new Error('USB not connected');
   const line = `${JSON.stringify(obj)}\n`;
-  const safeObj = obj && obj.cmd === 'wifi' && obj.pass
-    ? { ...obj, pass: '••••••••' }
-    : obj;
+  const safeObj = obj && typeof obj === 'object' ? { ...obj } : obj;
+  if (safeObj && safeObj.pass) safeObj.pass = '••••••••';
+  if (safeObj && safeObj.key) safeObj.key = '••••••••';
   log(`>>> ${JSON.stringify(safeObj)}`);
   const prev = pending.get(obj.cmd);
   if (prev) {
@@ -117,9 +126,28 @@ function safeBaseUrl() {
   return defaultBase;
 }
 
-function pairUrl() {
+function cleanBaseForFragment() {
   const base = safeBaseUrl();
-  return `${base}${base.includes('?') ? '&' : '?'}id=${encodeURIComponent(boardInfo.id)}`;
+  const hashIdx = base.indexOf('#');
+  return hashIdx >= 0 ? base.slice(0, hashIdx) : base;
+}
+
+function pairUrl() {
+  const base = cleanBaseForFragment();
+  const id = encodeURIComponent(boardInfo.id);
+  if (typeof boardInfo.key === 'string' && BOARD_KEY_RE.test(boardInfo.key)) {
+    return `${base}#id=${id}&k=${encodeURIComponent(boardInfo.key)}`;
+  }
+  return `${base}${base.includes('?') ? '&' : '?'}id=${id}`;
+}
+
+function maskedPairUrl() {
+  const base = cleanBaseForFragment();
+  const id = encodeURIComponent(boardInfo.id);
+  if (typeof boardInfo.key === 'string' && BOARD_KEY_RE.test(boardInfo.key)) {
+    return `${base}#id=${id}&k=••••`;
+  }
+  return `${base}${base.includes('?') ? '&' : '?'}id=${id}`;
 }
 
 function updateQr() {
@@ -129,7 +157,7 @@ function updateQr() {
     localStorage.setItem('brewdial.setup.base', raw);
   }
   const url = pairUrl();
-  $('pairUrlPreview').textContent = url;
+  $('pairUrlPreview').textContent = maskedPairUrl();
   $('btnOpenDial').href = url;
   try {
     drawQr($('qrCanvas'), url);
@@ -142,11 +170,13 @@ function showReady(info) {
   boardInfo = info;
   const dl = $('infoDl');
   dl.textContent = '';
+  const hasKey = typeof info.key === 'string' && BOARD_KEY_RE.test(info.key);
   const rows = [
     ['Board ID', info.id || '–'],
     ['Firmware', `${info.app || 'brewdial'} ${info.ver || ''}`.trim()],
     ['Wi-Fi', `${info.ssid || '–'} · ${info.ip || '–'}`],
     ['Signaling', `${info.signal || '–'} · ${info.heap ? Math.round(info.heap / 1024) + ' KB free' : '–'}`],
+    ['Pairing key', hasKey ? 'Configured (protected)' : 'Not set (legacy firmware)'],
   ];
   for (const [k, v] of rows) {
     const dt = document.createElement('dt');
@@ -306,6 +336,24 @@ $('btnChangeWifi').addEventListener('click', () => {
   doScan();
 });
 $('btnBackReady').addEventListener('click', () => showCard('cardReady'));
+$('btnRotateKey').addEventListener('click', async () => {
+  if (!window.confirm('Generate a new pairing key for this board? Previously paired phones will need to re-scan the new QR code.')) return;
+  $('btnRotateKey').disabled = true;
+  try {
+    const res = await sendCmd({ cmd: 'rotate_key' }, 5000);
+    if (res && res.ok && typeof res.key === 'string' && BOARD_KEY_RE.test(res.key)) {
+      boardInfo = { ...(boardInfo || {}), key: res.key };
+      showReady(boardInfo);
+      log('Pairing key rotated — QR code updated');
+    } else {
+      log(`Rotate key failed: ${(res && res.err) || 'invalid response'}`);
+    }
+  } catch (err) {
+    log(`Rotate key failed: ${err.message}`);
+  } finally {
+    $('btnRotateKey').disabled = false;
+  }
+});
 $('btnForget').addEventListener('click', async () => {
   if (!window.confirm('Forget saved Wi-Fi credentials on this BrewDial board?')) return;
   $('btnForget').disabled = true;

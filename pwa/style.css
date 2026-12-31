@@ -361,12 +361,18 @@ dialog.modal::backdrop {
 }
 .net-btn:last-child { border-bottom: 0; }
 .net-btn:hover { background: rgba(124, 212, 255, .12); }
+.qr-center { text-align: center; padding: 6px 0; }
 .qr-wrap {
   background: #ffffff;
   border-radius: 16px;
   padding: 14px;
   display: inline-flex;
   box-shadow: 0 12px 32px rgba(0, 0, 0, .45);
+}
+.qr-wrap canvas { display: block; max-width: 100%; height: auto; }
+.auth-banner {
+  border-color: rgba(255, 107, 107, .35);
+  background: rgba(255, 107, 107, .08);
 }
 .err { color: var(--bad); font-size: 13px; margin-top: 8px; }
 
