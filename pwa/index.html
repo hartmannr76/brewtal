@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0b0e11">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="BrewDial">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>BrewDial</title>
+  <link rel="manifest" href="./manifest.json">
+  <link rel="icon" href="./icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="./icon-192.png">
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body data-vs="cool">
+  <div class="app-shell">
+    <header class="top-bar">
+      <h1 class="sr-only">BrewDial</h1>
+      <button type="button" id="switcherBtn" class="switcher-trigger" popovertarget="switcherPopover" aria-controls="switcherPopover" aria-expanded="false" aria-label="Switch active board">
+        <span id="switcherName" class="name">Select board</span>
+        <span aria-hidden="true">▾</span>
+      </button>
+      <span id="statusPill" class="pill" role="status" aria-live="polite">
+        <span class="dot" aria-hidden="true"></span>
+        <span id="statusText">Idle</span>
+      </span>
+    </header>
+
+    <div id="switcherPopover" class="switcher-popover" popover="auto">
+      <ul id="switcherList" class="switcher-list"></ul>
+      <hr class="switcher-sep">
+      <button type="button" id="btnPopoverAdd" class="switcher-item">+ Add board…</button>
+      <a href="./setup.html" class="link-btn switcher-item">USB Setup &amp; QR →</a>
+    </div>
+
+    <main class="content">
+      <section id="viewDial" aria-label="Active fermenter">
+        <div id="dialEmpty" class="card stack" style="margin-top: 28px; text-align: center;">
+          <p class="eyebrow">Local-first controller</p>
+          <h2>Pair your first BrewDial board</h2>
+          <p class="mute">Scan the QR code from USB Setup, enter a board ID, or explore with the live demo fermenter.</p>
+          <div class="row" style="justify-content: center; margin-top: 14px;">
+            <button type="button" id="btnEmptyAdd" class="btn-primary">Add Board ID</button>
+            <button type="button" id="btnEmptyDemo" class="btn-ghost">Try Demo</button>
+          </div>
+          <p class="mute" style="margin-top: 12px;">
+            Setting up a board on desktop? <a href="./setup.html" style="color: var(--hi);">Open USB Setup →</a>
+          </p>
+        </div>
+
+        <div id="dialLive" class="stack hidden">
+          <div class="dial-section">
+            <div id="dialHero"></div>
+            <div class="target-row">
+              <button type="button" id="btnMinus" class="round-btn" aria-label="Decrease target temperature" disabled>−</button>
+              <div class="target-readout">
+                <span class="eyebrow">Target</span>
+                <strong id="targetVal" class="num">--</strong>
+              </div>
+              <button type="button" id="btnPlus" class="round-btn" aria-label="Increase target temperature" disabled>+</button>
+            </div>
+            <div class="row" style="justify-content: center;">
+              <button type="button" id="btnReconnect" class="btn-ghost btn-sm">Reconnect</button>
+            </div>
+          </div>
+
+          <section class="card" aria-label="Session temperature trend">
+            <div class="row between" style="margin-bottom: 6px;">
+              <span class="eyebrow">Live trend</span>
+              <span id="sparkMeta" class="mute">Collecting live readings…</span>
+            </div>
+            <div id="sparkWrap"></div>
+          </section>
+
+          <details class="card">
+            <summary>Connection diagnostics</summary>
+            <dl class="kv" style="margin-top: 10px;">
+              <dt>Media path</dt><dd id="dPath" class="mono">–</dd>
+              <dt>Signaling</dt><dd id="dSig" class="mono">–</dd>
+              <dt>Connect time</dt><dd id="dTtc" class="num">–</dd>
+              <dt>RTT</dt><dd id="dRtt" class="num">–</dd>
+              <dt>Board RAM</dt><dd id="dRam" class="mono">–</dd>
+              <dt>Messages</dt><dd id="dMsgs" class="num">0</dd>
+            </dl>
+          </details>
+
+          <details class="card">
+            <summary>Connection log</summary>
+            <pre class="log" role="region" aria-label="Connection log" tabindex="0"><code id="logCode"></code></pre>
+          </details>
+        </div>
+      </section>
+
+      <section id="viewAll" class="stack hidden" aria-label="Saved boards">
+        <div class="row between" style="margin-top: 8px;">
+          <h2>Saved Boards</h2>
+          <button type="button" id="btnAllAdd" class="btn-primary btn-sm">+ Add board</button>
+        </div>
+        <div id="allList" class="stack"></div>
+      </section>
+
+      <section id="viewSettings" class="stack hidden" aria-label="Settings">
+        <h2 style="margin-top: 8px;">Settings</h2>
+
+        <div class="card row between">
+          <div>
+            <strong>Display units</strong>
+            <p class="mute">Applies to dial, setpoint, and trend.</p>
+          </div>
+          <button type="button" id="btnUnits" class="btn-ghost btn-sm">°F Fahrenheit</button>
+        </div>
+
+        <div id="curBoardRow" class="card stack hidden">
+          <div>
+            <strong>Active board</strong>
+            <p id="curBoardLabel" class="mute mono"></p>
+          </div>
+          <div class="row">
+            <button type="button" id="btnRenameCur" class="btn-ghost btn-sm">Rename</button>
+            <button type="button" id="btnRemoveCur" class="btn-danger btn-sm">Remove</button>
+          </div>
+        </div>
+
+        <div class="card stack">
+          <div>
+            <strong>Signaling broker</strong>
+            <p class="mute">Used only for the ~1.5 KB WebRTC handshake, then disconnected.</p>
+          </div>
+          <label for="inBroker">WebSocket MQTT URL</label>
+          <input id="inBroker" type="url" autocomplete="off" spellcheck="false">
+          <p id="brokerErr" class="err hidden" role="alert"></p>
+          <div class="row">
+            <button type="button" id="btnSaveBroker" class="btn-ghost btn-sm">Save &amp; Reconnect</button>
+          </div>
+        </div>
+
+        <div class="card row between">
+          <div>
+            <strong>USB Setup &amp; QR</strong>
+            <p class="mute">Provision Wi-Fi over USB from desktop Chrome/Edge.</p>
+          </div>
+          <a href="./setup.html" class="link-btn btn-ghost btn-sm">Open →</a>
+        </div>
+      </section>
+    </main>
+
+    <nav class="bottom-nav" aria-label="Primary">
+      <div class="bottom-nav-inner">
+        <button type="button" class="nav-tab" data-view="dial" aria-current="page">
+          <span class="nav-icon" aria-hidden="true">◎</span>
+          <span>Dial</span>
+        </button>
+        <button type="button" class="nav-tab" data-view="all">
+          <span class="nav-icon" aria-hidden="true">☷</span>
+          <span id="allCount">Boards (0)</span>
+        </button>
+        <button type="button" class="nav-tab" data-view="settings">
+          <span class="nav-icon" aria-hidden="true">⚙</span>
+          <span>Settings</span>
+        </button>
+      </div>
+    </nav>
+  </div>
+
+  <dialog id="addDialog" class="modal" closedby="any" aria-labelledby="addDialogTitle">
+    <form id="addForm" class="modal-body">
+      <h2 id="addDialogTitle">Add BrewDial Board</h2>
+      <p class="mute">Enter the board ID shown in USB Setup (for example <span class="mono">bd-00b483f4</span>) or <span class="mono">demo-0001</span>.</p>
+      <label for="inBoardId">Board ID</label>
+      <input id="inBoardId" type="text" required pattern="[A-Za-z0-9][A-Za-z0-9_\-]{0,63}" autocomplete="off" spellcheck="false" placeholder="bd-00b483f4">
+      <label for="inBoardName">Friendly name (optional)</label>
+      <input id="inBoardName" type="text" autocomplete="off" placeholder="Conical #1 · IPA">
+      <p id="addErr" class="err hidden" role="alert"></p>
+      <div class="modal-actions">
+        <button type="button" id="btnCancelAdd" class="btn-ghost">Cancel</button>
+        <button type="submit" class="btn-primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>
