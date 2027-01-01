@@ -15,6 +15,8 @@ static uint8_t ice_candidate_type_preference(IceCandidateType type) {
   switch (type) {
     case ICE_CANDIDATE_TYPE_HOST:
       return 126;
+    case ICE_CANDIDATE_TYPE_PRFLX:
+      return 110;
     case ICE_CANDIDATE_TYPE_SRFLX:
       return 100;
     case ICE_CANDIDATE_TYPE_RELAY:
@@ -35,6 +37,7 @@ static void ice_candidate_priority(IceCandidate* candidate) {
 
 void ice_candidate_create(IceCandidate* candidate, int foundation, IceCandidateType type, Address* addr) {
   memcpy(&candidate->addr, addr, sizeof(Address));
+  addr_set_port(&candidate->addr, addr->port);
   candidate->type = type;
 
   snprintf(candidate->foundation, sizeof(candidate->foundation), "%d", foundation);

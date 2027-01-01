@@ -108,7 +108,7 @@ button, .link-btn {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  transition: opacity .15s, transform .1s, border-color .15s;
+  transition: opacity .15s, transform .1s, border-color .15s, background .15s;
 }
 button:active, .link-btn:active { transform: scale(.97); }
 button:disabled { opacity: .35; cursor: not-allowed; }
@@ -125,6 +125,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, summary:focus-visibl
 
 input {
   width: 100%;
+  min-width: 0;
   background: rgba(0, 0, 0, .36);
   color: var(--fg);
   border: 1px solid var(--border-strong);
@@ -165,6 +166,66 @@ label { display: block; font-size: 12px; color: var(--mute); margin: 10px 0 4px;
 .pill.warn { background: rgba(255, 143, 58, .18); border-color: rgba(255, 207, 138, .35); color: var(--heat-hi); }
 .pill.bad  { background: rgba(255, 107, 107, .16); border-color: rgba(255, 107, 107, .35); color: #ff9c9c; }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex-shrink: 0; }
+
+/* Batch + Day pill above dial */
+.batch-bar {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 2px;
+}
+.batch-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 11px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+  background: rgba(255, 255, 255, .07);
+  border: 1px solid var(--border);
+  color: var(--fg);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.batch-pill-accent {
+  background: color-mix(in srgb, var(--s) 22%, transparent);
+  border-color: color-mix(in srgb, var(--hi) 38%, transparent);
+  color: var(--hi);
+}
+
+/* Segmented control (Ferment | Cold Crash | Pause, Constant | Schedule) */
+.seg-control {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 14px;
+  background: rgba(0, 0, 0, .38);
+  border: 1px solid var(--border);
+  width: 100%;
+}
+.seg-btn {
+  padding: 8px 6px;
+  min-height: 40px;
+  font-size: 13px;
+  font-weight: 500;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--mute);
+  border-color: transparent;
+  white-space: nowrap;
+}
+.seg-btn[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--s) 36%, rgba(255, 255, 255, .08));
+  color: var(--fg);
+  border-color: color-mix(in srgb, var(--hi) 42%, transparent);
+  font-weight: 600;
+}
 
 /* Board switcher trigger + Popover (modern-web-guidance: popover + progressive anchor positioning) */
 .switcher-trigger {
@@ -227,7 +288,7 @@ label { display: block; font-size: 12px; color: var(--mute); margin: 10px 0 4px;
 .switcher-sep { border: 0; border-top: 1px solid var(--border); margin: 6px 4px; }
 
 /* Dial hero */
-.dial-section { text-align: center; padding: 6px 0 4px; }
+.dial-section { text-align: center; padding: 4px 0 2px; }
 .dial-svg { width: min(290px, 78vw); height: auto; display: block; margin: 0 auto; }
 
 .target-row {
@@ -235,7 +296,7 @@ label { display: block; font-size: 12px; color: var(--mute); margin: 10px 0 4px;
   align-items: center;
   justify-content: center;
   gap: 28px;
-  margin: -10px 0 18px;
+  margin: -10px 0 14px;
 }
 .round-btn {
   width: 52px;
@@ -250,7 +311,51 @@ label { display: block; font-size: 12px; color: var(--mute); margin: 10px 0 4px;
 .target-readout { text-align: center; min-width: 88px; }
 .target-readout strong { font-size: 26px; font-weight: 600; display: block; line-height: 1.1; }
 
-.spark-svg { width: 100%; height: 68px; display: block; }
+.spark-svg { width: 100%; height: 112px; display: block; }
+
+/* Schedule & Tuning */
+.inline-form {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+}
+.inline-form input { flex: 1; }
+
+.step-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 11px 12px;
+  border-radius: 12px;
+  background: rgba(0, 0, 0, .28);
+  border: 1px solid var(--border);
+}
+.step-card[aria-current="step"] {
+  border-color: color-mix(in srgb, var(--hi) 55%, transparent);
+  background: color-mix(in srgb, var(--s) 18%, rgba(0, 0, 0, .28));
+}
+.step-info { min-width: 0; }
+.step-title { font-weight: 600; font-size: 14px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.step-badge {
+  font-size: 11px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--s) 36%, transparent);
+  color: var(--hi);
+  border: 1px solid color-mix(in srgb, var(--hi) 40%, transparent);
+}
+.step-actions { display: flex; gap: 6px; flex-shrink: 0; }
+
+.tuning-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.tuning-grid label { margin-top: 2px; }
+.tuning-span { grid-column: 1 / -1; }
+
+.feedback { color: var(--ok-hi); font-size: 13px; }
 
 /* Board cards (All view) */
 .board-card {
@@ -309,14 +414,16 @@ pre.log code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monos
 }
 .nav-tab {
   flex: 1;
+  min-width: 0;
   flex-direction: column;
   gap: 2px;
-  padding: 10px 4px;
+  padding: 10px 2px;
   border-radius: 0;
   background: transparent;
   color: var(--mute);
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 500;
+  white-space: nowrap;
 }
 .nav-tab[aria-current="page"] { color: var(--hi); font-weight: 600; }
 .nav-icon { font-size: 17px; line-height: 1; }

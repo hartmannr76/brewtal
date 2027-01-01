@@ -232,6 +232,14 @@ int peer_connection_datachannel_send_sid(PeerConnection* pc, char* message, size
     return sctp_outgoing_data(&pc->sctp, message, len, PPID_BINARY, sid);
 }
 
+int peer_connection_datachannel_send_binary_sid(PeerConnection* pc, const uint8_t* data, size_t len, uint16_t sid) {
+  if (!pc || (!data && len > 0) || !sctp_is_connected(&pc->sctp)) {
+    LOGE("sctp not connected");
+    return -1;
+  }
+  return sctp_outgoing_data(&pc->sctp, (char*)data, len, PPID_BINARY, sid);
+}
+
 int peer_connection_create_datachannel(PeerConnection* pc, DecpChannelType channel_type, uint16_t priority, uint32_t reliability_parameter, char* label, char* protocol) {
   return peer_connection_create_datachannel_sid(pc, channel_type, priority, reliability_parameter, label, protocol, 0);
 }
@@ -624,6 +632,9 @@ char* peer_connection_lookup_sid_label(PeerConnection* pc, uint16_t sid) {
 
 int peer_connection_add_ice_candidate(PeerConnection* pc, char* candidate) {
   Agent* agent = &pc->agent;
+  if (agent->remote_candidates_count >= AGENT_MAX_CANDIDATES) {
+    return -1;
+  }
   if (ice_candidate_from_description(&agent->remote_candidates[agent->remote_candidates_count], candidate, candidate + strlen(candidate)) != 0) {
     return -1;
   }

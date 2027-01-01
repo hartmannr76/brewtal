@@ -21,6 +21,9 @@ void agent_clear_candidates(Agent* agent) {
   agent->local_candidates_count = 0;
   agent->remote_candidates_count = 0;
   agent->candidate_pairs_num = 0;
+  agent->selected_pair = NULL;
+  agent->nominated_pair = NULL;
+  agent->binding_request_pending = 0;
 }
 
 int agent_create(Agent* agent) {
@@ -136,6 +139,9 @@ static int agent_create_host_addr(Agent* agent) {
 
   for (i = 0; i < sizeof(addr_type) / sizeof(addr_type[0]); i++) {
     for (j = 0; j < sizeof(iface_prefx) / sizeof(iface_prefx[0]); j++) {
+      if (agent->local_candidates_count >= AGENT_MAX_CANDIDATES) {
+        return 0;
+      }
       ice_candidate = agent->local_candidates + agent->local_candidates_count;
       // only copy port and family to addr of ice candidate
       ice_candidate_create(ice_candidate, agent->local_candidates_count, ICE_CANDIDATE_TYPE_HOST,
@@ -174,9 +180,11 @@ static int agent_create_stun_addr(Agent* agent, Address* serv_addr) {
   }
 
   stun_parse_msg_buf(&recv_msg);
-  memcpy(&bind_addr, &recv_msg.mapped_addr, sizeof(Address));
-  IceCandidate* ice_candidate = agent->local_candidates + agent->local_candidates_count;
-  ice_candidate_create(ice_candidate, agent->local_candidates_count++, ICE_CANDIDATE_TYPE_SRFLX, &bind_addr);
+  if (agent->local_candidates_count < AGENT_MAX_CANDIDATES) {
+    memcpy(&bind_addr, &recv_msg.mapped_addr, sizeof(Address));
+    IceCandidate* ice_candidate = agent->local_candidates + agent->local_candidates_count;
+    ice_candidate_create(ice_candidate, agent->local_candidates_count++, ICE_CANDIDATE_TYPE_SRFLX, &bind_addr);
+  }
   return ret;
 }
 
@@ -232,9 +240,11 @@ static int agent_create_turn_addr(Agent* agent, Address* serv_addr, const char* 
   }
 
   stun_parse_msg_buf(&recv_msg);
-  memcpy(&turn_addr, &recv_msg.relayed_addr, sizeof(Address));
-  IceCandidate* ice_candidate = agent->local_candidates + agent->local_candidates_count++;
-  ice_candidate_create(ice_candidate, agent->local_candidates_count, ICE_CANDIDATE_TYPE_RELAY, &turn_addr);
+  if (agent->local_candidates_count < AGENT_MAX_CANDIDATES) {
+    memcpy(&turn_addr, &recv_msg.relayed_addr, sizeof(Address));
+    IceCandidate* ice_candidate = agent->local_candidates + agent->local_candidates_count++;
+    ice_candidate_create(ice_candidate, agent->local_candidates_count, ICE_CANDIDATE_TYPE_RELAY, &turn_addr);
+  }
   return ret;
 }
 
@@ -303,6 +313,9 @@ void agent_get_local_description(Agent* agent, char* description, int length) {
 }
 
 int agent_send(Agent* agent, const uint8_t* buf, int len) {
+  if (agent->nominated_pair == NULL) {
+    return -1;
+  }
   return agent_socket_send(agent, &agent->nominated_pair->remote->addr, buf, len);
 }
 
@@ -362,6 +375,101 @@ int agent_send_binding_request(Agent* agent) {
   return ret;
 }
 
+static void agent_learn_prflx_candidate(Agent* agent, const Address* addr) {
+  int i;
+  char addr_string[ADDRSTRLEN];
+  IceCandidate* remote = NULL;
+  IceCandidatePair* target_pair = NULL;
+
+  if (!agent || !addr || agent->selected_pair != NULL) {
+    return;
+  }
+
+  for (i = 0; i < agent->remote_candidates_count; i++) {
+    if (addr_equal(&agent->remote_candidates[i].addr, addr)) {
+      remote = &agent->remote_candidates[i];
+      break;
+    }
+  }
+
+  if (remote == NULL) {
+    if (agent->remote_candidates_count >= AGENT_MAX_CANDIDATES) {
+      LOGW("remote_candidates full (%d), skipping prflx candidate", AGENT_MAX_CANDIDATES);
+      return;
+    }
+    remote = &agent->remote_candidates[agent->remote_candidates_count];
+    memset(remote, 0, sizeof(*remote));
+    Address copy = *addr;
+    ice_candidate_create(remote, agent->remote_candidates_count, ICE_CANDIDATE_TYPE_PRFLX, &copy);
+    snprintf(remote->foundation, sizeof(remote->foundation), "prflx%d", agent->remote_candidates_count);
+    agent->remote_candidates_count++;
+
+    addr_to_string(&remote->addr, addr_string, sizeof(addr_string));
+    LOGI("learned prflx remote candidate %s:%d (total=%d)", addr_string, remote->addr.port, agent->remote_candidates_count);
+  }
+
+  for (i = 0; i < agent->candidate_pairs_num; i++) {
+    if (agent->candidate_pairs[i].remote == remote) {
+      if (target_pair == NULL ||
+          (target_pair->local->type != ICE_CANDIDATE_TYPE_HOST &&
+           agent->candidate_pairs[i].local->type == ICE_CANDIDATE_TYPE_HOST)) {
+        target_pair = &agent->candidate_pairs[i];
+      }
+    }
+  }
+
+  if (target_pair == NULL) {
+    for (i = 0; i < agent->local_candidates_count; i++) {
+      if (agent->local_candidates[i].addr.family != remote->addr.family) {
+        continue;
+      }
+      if (agent->candidate_pairs_num >= AGENT_MAX_CANDIDATE_PAIRS) {
+        LOGW("candidate_pairs full (%d), skipping prflx pair", AGENT_MAX_CANDIDATE_PAIRS);
+        break;
+      }
+      IceCandidatePair* pair = &agent->candidate_pairs[agent->candidate_pairs_num++];
+      pair->local = &agent->local_candidates[i];
+      pair->remote = remote;
+      pair->priority = pair->local->priority + pair->remote->priority;
+      pair->state = ICE_CANDIDATE_STATE_FROZEN;
+      pair->conncheck = 0;
+
+      if (target_pair == NULL ||
+          (target_pair->local->type != ICE_CANDIDATE_TYPE_HOST &&
+           pair->local->type == ICE_CANDIDATE_TYPE_HOST)) {
+        target_pair = pair;
+      }
+    }
+  }
+
+  if (target_pair == NULL) {
+    return;
+  }
+
+  // Triggered check (RFC 8445 §7.3.1.4): probe the proven-reachable remote address immediately
+  // without stalling behind unreachable SDP pairs, while avoiding ping-pong between two active prflx pairs.
+  if (agent->nominated_pair != target_pair || target_pair->state != ICE_CANDIDATE_STATE_INPROGRESS) {
+    if (agent->nominated_pair != NULL &&
+        agent->nominated_pair != target_pair &&
+        agent->nominated_pair->state == ICE_CANDIDATE_STATE_INPROGRESS &&
+        agent->nominated_pair->remote->type == ICE_CANDIDATE_TYPE_PRFLX &&
+        agent->nominated_pair->conncheck < AGENT_CONNCHECK_PERIOD) {
+      return;
+    }
+    if (agent->nominated_pair != NULL &&
+        agent->nominated_pair != target_pair &&
+        agent->nominated_pair->state == ICE_CANDIDATE_STATE_INPROGRESS) {
+      agent->nominated_pair->state = ICE_CANDIDATE_STATE_FROZEN;
+    }
+    target_pair->state = ICE_CANDIDATE_STATE_INPROGRESS;
+    target_pair->conncheck = 0;
+    agent->nominated_pair = target_pair;
+    if (agent->remote_upwd[0] != '\0') {
+      agent_send_binding_request(agent);
+    }
+  }
+}
+
 void agent_process_stun_request(Agent* agent, StunMessage* stun_msg, Address* addr) {
   StunMessage msg;
   StunHeader* header;
@@ -372,6 +480,7 @@ void agent_process_stun_request(Agent* agent, StunMessage* stun_msg, Address* ad
         memcpy(agent->transaction_id, header->transaction_id, sizeof(header->transaction_id));
         agent_create_binding_response(agent, &msg, addr);
         agent_socket_send(agent, addr, msg.buf, msg.size);
+        agent_learn_prflx_candidate(agent, addr);
       }
       break;
     default:
@@ -379,10 +488,12 @@ void agent_process_stun_request(Agent* agent, StunMessage* stun_msg, Address* ad
   }
 }
 
-void agent_process_stun_response(Agent* agent, StunMessage* stun_msg) {
+void agent_process_stun_response(Agent* agent, StunMessage* stun_msg, Address* addr) {
   switch (stun_msg->stunmethod) {
     case STUN_METHOD_BINDING:
-      if (stun_msg_is_valid(stun_msg->buf, stun_msg->size, agent->remote_upwd) == 0 &&
+      if (agent->nominated_pair != NULL &&
+          addr_equal(&agent->nominated_pair->remote->addr, addr) &&
+          stun_msg_is_valid(stun_msg->buf, stun_msg->size, agent->remote_upwd) == 0 &&
           agent->binding_request_pending &&
           memcmp(((StunHeader*)stun_msg->buf)->transaction_id,
                  agent->binding_request_transaction_id,
@@ -400,21 +511,25 @@ int agent_recv(Agent* agent, uint8_t* buf, int len) {
   int ret = -1;
   StunMessage stun_msg;
   Address addr;
-  if ((ret = agent_socket_recv(agent, &addr, buf, len)) > 0 && stun_probe(buf, len) == 0) {
-    memcpy(stun_msg.buf, buf, ret);
-    stun_msg.size = ret;
-    stun_parse_msg_buf(&stun_msg);
-    switch (stun_msg.stunclass) {
-      case STUN_CLASS_REQUEST:
-        agent_process_stun_request(agent, &stun_msg, &addr);
-        break;
-      case STUN_CLASS_RESPONSE:
-        agent_process_stun_response(agent, &stun_msg);
-        break;
-      case STUN_CLASS_ERROR:
-        break;
-      default:
-        break;
+  memset(&addr, 0, sizeof(addr));
+  if ((ret = agent_socket_recv(agent, &addr, buf, len)) > 0 && stun_probe(buf, (size_t)ret) == 0) {
+    if (ret <= (int)sizeof(stun_msg.buf)) {
+      memset(&stun_msg, 0, sizeof(stun_msg));
+      memcpy(stun_msg.buf, buf, ret);
+      stun_msg.size = ret;
+      stun_parse_msg_buf(&stun_msg);
+      switch (stun_msg.stunclass) {
+        case STUN_CLASS_REQUEST:
+          agent_process_stun_request(agent, &stun_msg, &addr);
+          break;
+        case STUN_CLASS_RESPONSE:
+          agent_process_stun_response(agent, &stun_msg, &addr);
+          break;
+        case STUN_CLASS_ERROR:
+          break;
+        default:
+          break;
+      }
     }
     ret = 0;
   }
@@ -442,7 +557,8 @@ void agent_set_remote_description(Agent* agent, char* description) {
       strncpy(agent->remote_upwd, line_start + strlen("a=ice-pwd:"), line_end - line_start - strlen("a=ice-pwd:"));
 
     } else if (strncmp(line_start, "a=candidate:", strlen("a=candidate:")) == 0) {
-      if (ice_candidate_from_description(&agent->remote_candidates[agent->remote_candidates_count], line_start, line_end) == 0) {
+      if (agent->remote_candidates_count < AGENT_MAX_CANDIDATES &&
+          ice_candidate_from_description(&agent->remote_candidates[agent->remote_candidates_count], line_start, line_end) == 0) {
         for (i = 0; i < agent->remote_candidates_count; i++) {
           if (strcmp(agent->remote_candidates[i].foundation, agent->remote_candidates[agent->remote_candidates_count].foundation) == 0) {
             break;
@@ -468,13 +584,20 @@ void agent_update_candidate_pairs(Agent* agent) {
   int candidate_pairs_num = agent->candidate_pairs_num;
   // Please set gather candidates before set remote description
   agent->candidate_pairs_num = 0;
+  agent->nominated_pair = NULL;
+  agent->selected_pair = NULL;
+  agent->binding_request_pending = 0;
   for (i = 0; i < agent->local_candidates_count; i++) {
     for (j = 0; j < agent->remote_candidates_count; j++) {
+      if (agent->candidate_pairs_num >= AGENT_MAX_CANDIDATE_PAIRS) {
+        break;
+      }
       if (agent->local_candidates[i].addr.family == agent->remote_candidates[j].addr.family) {
         agent->candidate_pairs[agent->candidate_pairs_num].local = &agent->local_candidates[i];
         agent->candidate_pairs[agent->candidate_pairs_num].remote = &agent->remote_candidates[j];
         agent->candidate_pairs[agent->candidate_pairs_num].priority = agent->local_candidates[i].priority + agent->remote_candidates[j].priority;
         agent->candidate_pairs[agent->candidate_pairs_num].state = ICE_CANDIDATE_STATE_FROZEN;
+        agent->candidate_pairs[agent->candidate_pairs_num].conncheck = 0;
         agent->candidate_pairs_num++;
       }
     }
@@ -496,7 +619,18 @@ int agent_connectivity_check(Agent* agent) {
 
   if (agent_select_candidate_pair(agent) < 0) {
     agent_update_candidate_pairs(agent);
+    // Keep polling for incoming STUN Binding Requests so peer-reflexive (prflx) candidates
+    // can be learned even when the remote SDP contained 0 resolvable candidates (e.g. .local mDNS).
+    agent_recv(agent, buf, sizeof(buf));
+    if (agent->nominated_pair && agent->nominated_pair->state == ICE_CANDIDATE_STATE_SUCCEEDED) {
+      agent->selected_pair = agent->nominated_pair;
+      return 0;
+    }
     return -1;
+  }
+  if (agent->nominated_pair->state == ICE_CANDIDATE_STATE_SUCCEEDED) {
+    agent->selected_pair = agent->nominated_pair;
+    return 0;
   }
   if (agent->nominated_pair->state != ICE_CANDIDATE_STATE_INPROGRESS) {
     LOGI("nominated pair is not in progress");
@@ -511,7 +645,7 @@ int agent_connectivity_check(Agent* agent) {
 
   agent_recv(agent, buf, sizeof(buf));
 
-  if (agent->nominated_pair->state == ICE_CANDIDATE_STATE_SUCCEEDED) {
+  if (agent->nominated_pair && agent->nominated_pair->state == ICE_CANDIDATE_STATE_SUCCEEDED) {
     agent->selected_pair = agent->nominated_pair;
     return 0;
   }
@@ -521,6 +655,28 @@ int agent_connectivity_check(Agent* agent) {
 
 int agent_select_candidate_pair(Agent* agent) {
   int i;
+
+  if (agent->nominated_pair != NULL) {
+    if (agent->nominated_pair->state == ICE_CANDIDATE_STATE_SUCCEEDED) {
+      return 0;
+    }
+    if (agent->nominated_pair->state == ICE_CANDIDATE_STATE_INPROGRESS) {
+      agent->nominated_pair->conncheck++;
+      if (agent->nominated_pair->conncheck < AGENT_CONNCHECK_MAX) {
+        return 0;
+      }
+      agent->nominated_pair->state = ICE_CANDIDATE_STATE_FAILED;
+    }
+    agent->nominated_pair = NULL;
+  }
+
+  for (i = 0; i < agent->candidate_pairs_num; i++) {
+    if (agent->candidate_pairs[i].state == ICE_CANDIDATE_STATE_SUCCEEDED) {
+      agent->nominated_pair = &agent->candidate_pairs[i];
+      return 0;
+    }
+  }
+
   for (i = 0; i < agent->candidate_pairs_num; i++) {
     if (agent->candidate_pairs[i].state == ICE_CANDIDATE_STATE_FROZEN) {
       // nominate this pair
@@ -528,18 +684,9 @@ int agent_select_candidate_pair(Agent* agent) {
       agent->candidate_pairs[i].conncheck = 0;
       agent->candidate_pairs[i].state = ICE_CANDIDATE_STATE_INPROGRESS;
       return 0;
-    } else if (agent->candidate_pairs[i].state == ICE_CANDIDATE_STATE_INPROGRESS) {
-      agent->candidate_pairs[i].conncheck++;
-      if (agent->candidate_pairs[i].conncheck < AGENT_CONNCHECK_MAX) {
-        return 0;
-      }
-      agent->candidate_pairs[i].state = ICE_CANDIDATE_STATE_FAILED;
-    } else if (agent->candidate_pairs[i].state == ICE_CANDIDATE_STATE_FAILED) {
-    } else if (agent->candidate_pairs[i].state == ICE_CANDIDATE_STATE_SUCCEEDED) {
-      // agent->selected_pair = &agent->candidate_pairs[i];
-      return 0;
     }
   }
-  // all candidate pairs are failed
+
+  // all candidate pairs are failed (or none exist yet)
   return -1;
 }

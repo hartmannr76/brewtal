@@ -1,13 +1,87 @@
 /**
  * Board transports behind one small event interface:
  *   - WebRtcTransport: signaling-only MQTT handshake (~1.5 KB) -> direct LAN WebRTC DataChannel
- *   - DemoTransport:   in-browser FakePlant simulation so the PWA can be previewed without hardware
- *
- * Swapping from the spike JSON messages to wire_v1 binary frames (proto/brewdial.proto) or a
- * dedicated signaling backend is isolated to WebRtcTransport.
+ *     - Text JSON frames: hello/challenge/auth handshake & post-auth ping/pong (+ RAM/uptime diagnostics)
+ *     - Binary ArrayBuffer frames (post-auth): wire_v1 State, Settings, HistoryChunk, and all 12 Commands
+ *   - DemoTransport: in-browser FakePlant simulation with full schedule, tuning, 12h history, and 12 commands
  */
 
 import { TinyMqtt } from './mqtt.js';
+import {
+  Action,
+  MAX_HISTORY_CHUNK,
+  MAX_STEPS,
+  Mode,
+  MsgType,
+  Profile,
+  Tuning,
+  cToF,
+  cmdFactoryReset,
+  cmdRequestSync,
+  cmdSetBatch,
+  cmdSetClock,
+  cmdSetMode,
+  cmdSetProfile,
+  cmdSetSetpoint,
+  cmdSetStep,
+  cmdSetStepCount,
+  cmdSetTuning,
+  cmdSetUnits,
+  cmdStartDayCount,
+  decodeMessage,
+  encodeCommand,
+  fToC,
+  toCC,
+} from './wire_v1.js';
+
+const ACTION_NAMES = ['idle', 'cooling', 'heating'];
+const MODE_NAMES = ['ferment', 'crash'];
+const PROFILE_NAMES = ['constant', 'schedule'];
+
+function normalizeState(s) {
+  const modeNum = s.mode === Mode.Crash ? Mode.Crash : Mode.Ferment;
+  const setpointC = modeNum === Mode.Crash ? s.setpointCrashC : s.setpointFermC;
+  return {
+    tempC: s.tempC,
+    tempF: cToF(s.tempC),
+    tempValid: Boolean(s.tempValid),
+    setpointFermC: s.setpointFermC,
+    setpointCrashC: s.setpointCrashC,
+    setpointC,
+    setpointF: cToF(setpointC),
+    modeNum,
+    mode: MODE_NAMES[modeNum] || 'ferment',
+    action: ACTION_NAMES[s.action] || 'idle',
+    wanted: ACTION_NAMES[s.wanted] || ACTION_NAMES[s.action] || 'idle',
+    paused: Boolean(s.paused),
+    celsius: Boolean(s.celsius),
+    day: s.day ?? 1,
+    batch: s.batch || 'Manual',
+    waitS: s.waitS ?? 0,
+    resetId: s.resetId ?? 0,
+  };
+}
+
+function normalizeSettings(st) {
+  const profileNum = st.profile === Profile.Schedule ? Profile.Schedule : Profile.Constant;
+  return {
+    heatDiffC: st.heatDiffC,
+    coolDiffC: st.coolDiffC,
+    heatDelayS: st.heatDelayS,
+    coolDelayS: st.coolDelayS,
+    crashDefaultC: st.crashDefaultC,
+    profileNum,
+    profile: PROFILE_NAMES[profileNum] || 'constant',
+    step: st.step ?? 0,
+    overrideOn: Boolean(st.overrideOn),
+    simulated: Boolean(st.simulated),
+    steps: (st.steps || []).map((step) => ({
+      tempC: step.tempC,
+      rampH: step.rampH,
+      holdH: step.holdH,
+    })),
+  };
+}
 
 async function hmacSha256Hex(keyStr, msgStr) {
   if (!globalThis.crypto || !globalThis.crypto.subtle) {
@@ -53,13 +127,26 @@ function waitIce(pc, maxMs) {
 }
 
 export class WebRtcTransport {
-  constructor({ boardId, boardKey = '', broker, useStun = true, onStatus, onState, onDiag, onLog }) {
+  constructor({
+    boardId,
+    boardKey = '',
+    broker,
+    useStun = true,
+    onStatus,
+    onState,
+    onSettings,
+    onHistory,
+    onDiag,
+    onLog,
+  }) {
     this.boardId = boardId;
     this.boardKey = typeof boardKey === 'string' ? boardKey.trim() : '';
     this.broker = broker;
     this.useStun = useStun;
     this.onStatus = onStatus || (() => {});
     this.onState = onState || (() => {});
+    this.onSettings = onSettings || (() => {});
+    this.onHistory = onHistory || (() => {});
     this.onDiag = onDiag || (() => {});
     this.onLog = onLog || (() => {});
 
@@ -70,6 +157,7 @@ export class WebRtcTransport {
     this.offerTimeout = null;
     this.offerRetryTimer = null;
     this.rpcId = 1 + Math.floor(Math.random() * 0x1fffffff);
+    this.wireSeq = 1;
     this.tStart = 0;
     this.closed = false;
     this.authed = false;
@@ -83,6 +171,7 @@ export class WebRtcTransport {
     this.authed = false;
     this.answerStarted = false;
     this.answerSent = false;
+    this.wireSeq = 1;
     this.tStart = performance.now();
     const base = `/brewdial-spike/${this.boardId}`;
     this.onStatus('signaling', 'Signaling…');
@@ -118,12 +207,13 @@ export class WebRtcTransport {
     const attach = (ch) => {
       if (this.dc) return;
       this.dc = ch;
+      ch.binaryType = 'arraybuffer';
       ch.addEventListener('open', () => {
         if (this.closed) return;
         this.authed = false;
         this.onStatus('signaling', 'Authenticating…');
         this.onLog(`DataChannel "${ch.label}" open (sid=${ch.id}), authenticating…`);
-        this.sendRaw({ hello: 1 });
+        this.sendJson({ hello: 1 });
       });
       ch.addEventListener('close', () => {
         clearInterval(this.pingTimer);
@@ -135,6 +225,22 @@ export class WebRtcTransport {
       });
       ch.addEventListener('message', async (ev) => {
         if (this.closed) return;
+
+        // Binary wire_v1 frames (strictly post-auth)
+        if (ev.data instanceof ArrayBuffer || ArrayBuffer.isView(ev.data)) {
+          if (!this.authed) return;
+          const dec = decodeMessage(ev.data);
+          if (!dec.ok) {
+            this.onLog(`wire_v1 decode error: ${dec.error}`);
+            return;
+          }
+          if (dec.type === MsgType.State) this.onState(normalizeState(dec.state));
+          else if (dec.type === MsgType.Settings) this.onSettings(normalizeSettings(dec.settings));
+          else if (dec.type === MsgType.History) this.onHistory(dec.history);
+          return;
+        }
+
+        if (typeof ev.data !== 'string') return;
         let msg;
         try { msg = JSON.parse(ev.data); } catch { return; }
 
@@ -154,7 +260,7 @@ export class WebRtcTransport {
           try {
             const mac = await hmacSha256Hex(this.boardKey, msg.challenge);
             if (this.closed) return;
-            this.sendRaw({ auth: mac });
+            this.sendJson({ auth: mac });
             this.onLog('Challenge received, sent HMAC response');
           } catch (err) {
             if (this.closed) return;
@@ -177,12 +283,12 @@ export class WebRtcTransport {
           const connectMs = Math.round(performance.now() - this.tStart);
           this.onStatus('connected', 'LAN direct');
           this.onDiag({ connectMs, sig: `${this.sigSummary} · broker closed` });
-          this.onLog(`Authenticated in ${connectMs} ms`);
+          this.onLog(`Authenticated in ${connectMs} ms (wire_v1 binary)`);
           this.inspectPath();
-          this.sendRaw({ ping: performance.now() });
+          this.sendJson({ ping: performance.now() });
           clearInterval(this.pingTimer);
           this.pingTimer = setInterval(() => {
-            if (this.dc && this.dc.readyState === 'open') this.sendRaw({ ping: performance.now() });
+            if (this.dc && this.dc.readyState === 'open') this.sendJson({ ping: performance.now() });
             this.inspectPath();
           }, 3000);
           return;
@@ -198,10 +304,13 @@ export class WebRtcTransport {
         if (!this.authed) return;
 
         if (msg.pong !== undefined) {
-          this.onDiag({ rttMs: Math.max(0, Math.round(performance.now() - msg.pong)) });
-          return;
+          const patch = { rttMs: Math.max(0, Math.round(performance.now() - msg.pong)) };
+          if (typeof msg.heap === 'number') patch.heap = msg.heap;
+          if (typeof msg.heap_min === 'number') patch.heapMin = msg.heap_min;
+          if (typeof msg.stack === 'number') patch.stack = msg.stack;
+          if (typeof msg.up === 'number') patch.up = msg.up;
+          this.onDiag(patch);
         }
-        this.onState(msg);
       });
     };
 
@@ -324,7 +433,7 @@ export class WebRtcTransport {
     } catch { /* ignore */ }
   }
 
-  sendRaw(obj) {
+  sendJson(obj) {
     if (this.dc && this.dc.readyState === 'open') {
       this.dc.send(JSON.stringify(obj));
       return true;
@@ -332,10 +441,25 @@ export class WebRtcTransport {
     return false;
   }
 
-  setSetpointF(tempF) {
-    if (!this.authed) return false;
-    return this.sendRaw({ sp: tempF });
+  sendCommand(cmd) {
+    if (!this.authed || !this.dc || this.dc.readyState !== 'open') return false;
+    const frame = encodeCommand(cmd, this.wireSeq++ & 0xffff);
+    this.dc.send(frame);
+    return true;
   }
+
+  setSetpoint(modeNum, tempC) { return this.sendCommand(cmdSetSetpoint(modeNum, tempC)); }
+  setMode(modeNum, paused) { return this.sendCommand(cmdSetMode(modeNum, paused)); }
+  setUnits(celsius) { return this.sendCommand(cmdSetUnits(celsius)); }
+  requestSync() { return this.sendCommand(cmdRequestSync()); }
+  startDayCount() { return this.sendCommand(cmdStartDayCount()); }
+  setTuning(tuning, value) { return this.sendCommand(cmdSetTuning(tuning, value)); }
+  setProfile(profileNum) { return this.sendCommand(cmdSetProfile(profileNum)); }
+  setStep(step, tempC, rampH, holdH) { return this.sendCommand(cmdSetStep(step, tempC, rampH, holdH)); }
+  setStepCount(count) { return this.sendCommand(cmdSetStepCount(count)); }
+  setClock(unixS) { return this.sendCommand(cmdSetClock(unixS)); }
+  setBatch(startUnixS, name) { return this.sendCommand(cmdSetBatch(startUnixS, name)); }
+  factoryReset(resetId) { return this.sendCommand(cmdFactoryReset(resetId)); }
 
   close() {
     this.closed = true;
@@ -359,20 +483,128 @@ export class WebRtcTransport {
 }
 
 export class DemoTransport {
-  constructor({ boardId, onStatus, onState, onDiag, onLog }) {
+  constructor({ boardId, onStatus, onState, onSettings, onHistory, onDiag, onLog }) {
     this.boardId = boardId;
     this.onStatus = onStatus || (() => {});
     this.onState = onState || (() => {});
+    this.onSettings = onSettings || (() => {});
+    this.onHistory = onHistory || (() => {});
     this.onDiag = onDiag || (() => {});
     this.onLog = onLog || (() => {});
     this.timer = null;
-    this.temp = 67.6;
-    this.sp = 66.0;
-    this.act = 'cooling';
+    this.closed = false;
     this.up = 120;
+    this.tickCount = 0;
+
+    this._initDefaults(true);
+    this._seedHistory();
+  }
+
+  _initDefaults(withDemoSchedule) {
+    this.tempC = fToC(67.6);
+    this.setpointFermC = fToC(66.0);
+    this.setpointCrashC = fToC(34.0);
+    this.mode = Mode.Ferment;
+    this.paused = false;
+    this.celsius = false;
+    this.action = Action.Cooling;
+    this.wanted = Action.Cooling;
+    this.waitS = 0;
+    this.day = withDemoSchedule ? 3 : 1;
+    this.batch = withDemoSchedule ? 'West Coast IPA' : 'Manual';
+    this.resetId = this.resetId || 0;
+
+    this.settings = {
+      heatDiffC: 0.28,
+      coolDiffC: 0.28,
+      heatDelayS: 180,
+      coolDelayS: 180,
+      crashDefaultC: fToC(34.0),
+      profile: withDemoSchedule ? Profile.Schedule : Profile.Constant,
+      step: 0,
+      overrideOn: false,
+      simulated: true,
+      steps: withDemoSchedule
+        ? [
+            { tempC: fToC(66.0), rampH: 0, holdH: 96 },
+            { tempC: fToC(70.0), rampH: 12, holdH: 48 },
+            { tempC: fToC(34.0), rampH: 24, holdH: 72 },
+          ]
+        : [],
+    };
+  }
+
+  _seedHistory() {
+    // 73 points (72 intervals) @ 10 min/sample = exact 12.0 hours of realistic fermentation curve
+    this.historyMsPerSample = 10 * 60 * 1000;
+    this.historyC = [];
+    for (let i = 0; i < 73; i++) {
+      const t = i / 72;
+      const baseF = 68.4 - t * 1.4 + Math.sin(i * 0.42) * 0.45 + Math.cos(i * 0.17) * 0.2;
+      this.historyC.push(Math.round(fToC(baseF) * 100) / 100);
+    }
+    this.tempC = this.historyC[this.historyC.length - 1];
+  }
+
+  _emitState() {
+    this.onState(
+      normalizeState({
+        tempC: this.tempC,
+        setpointFermC: this.setpointFermC,
+        setpointCrashC: this.setpointCrashC,
+        mode: this.mode,
+        action: this.action,
+        paused: this.paused,
+        celsius: this.celsius,
+        tempValid: true,
+        day: this.day,
+        batch: this.batch,
+        wanted: this.wanted,
+        waitS: this.waitS,
+        resetId: this.resetId,
+      })
+    );
+  }
+
+  _emitSettings() {
+    this.onSettings(normalizeSettings(this.settings));
+  }
+
+  _emitFullHistory() {
+    const total = this.historyC.length;
+    for (let offset = 0; offset < total; offset += MAX_HISTORY_CHUNK) {
+      const slice = this.historyC.slice(offset, offset + MAX_HISTORY_CHUNK);
+      this.onHistory({
+        reset: offset === 0,
+        more: offset + MAX_HISTORY_CHUNK < total,
+        msPerSample: this.historyMsPerSample,
+        tempsC: slice,
+      });
+    }
+  }
+
+  _evaluate() {
+    const spC = this.mode === Mode.Crash ? this.setpointCrashC : this.setpointFermC;
+    if (this.paused) {
+      this.wanted = Action.Idle;
+      this.action = Action.Idle;
+      this.waitS = 0;
+      return;
+    }
+    if (this.wanted === Action.Idle) {
+      if (this.tempC > spC + this.settings.coolDiffC) this.wanted = Action.Cooling;
+      else if (this.tempC < spC - this.settings.heatDiffC) this.wanted = Action.Heating;
+    } else if (this.wanted === Action.Cooling && this.tempC <= spC) {
+      this.wanted = Action.Idle;
+    } else if (this.wanted === Action.Heating && this.tempC >= spC) {
+      this.wanted = Action.Idle;
+    }
+    this.action = this.wanted;
+    this.waitS = 0;
   }
 
   connect() {
+    this.closed = false;
     this.onStatus('connected', 'Demo · local');
     this.onDiag({
       pathText: 'in-browser simulator',
@@ -380,48 +612,202 @@ export class DemoTransport {
       sig: 'none (demo)',
       connectMs: 12,
       rttMs: 1,
+      heap: 97280,
+      heapMin: 80896,
+      stack: 10832,
+      up: this.up,
     });
-    this.onLog('Demo board started locally');
-    const tick = () => {
-      this.up += 1;
-      if (this.act === 'idle') {
-        if (this.temp > this.sp + 0.5) this.act = 'cooling';
-        else if (this.temp < this.sp - 0.5) this.act = 'heating';
-      } else if (this.act === 'cooling' && this.temp <= this.sp) {
-        this.act = 'idle';
-      } else if (this.act === 'heating' && this.temp >= this.sp) {
-        this.act = 'idle';
-      }
-      if (this.act === 'cooling') this.temp -= 0.06;
-      else if (this.act === 'heating') this.temp += 0.06;
-      else this.temp += (69.0 - this.temp) * 0.005;
+    this.onLog('Demo board started locally (wire_v1 parity)');
 
-      this.onState({
-        id: this.boardId,
-        t: Number(this.temp.toFixed(2)),
-        v: 1,
-        sp: this.sp,
-        mode: 'ferment',
-        paused: 0,
-        act: this.act,
-        want: this.act,
-        wait: 0,
-        heap: 97280,
-        heap_min: 80896,
-        stack: 10832,
-        up: this.up,
-      });
+    this._evaluate();
+    this._emitState();
+    this._emitSettings();
+    this._emitFullHistory();
+
+    const tick = () => {
+      if (this.closed) return;
+      this.up += 1;
+      this.tickCount += 1;
+      this._evaluate();
+      if (this.action === Action.Cooling) this.tempC -= 0.035;
+      else if (this.action === Action.Heating) this.tempC += 0.035;
+      else this.tempC += (fToC(69.0) - this.tempC) * 0.005;
+
+      this._emitState();
+      this.onDiag({ up: this.up });
+      if (this.tickCount % 15 === 0) {
+        const sample = Math.round(this.tempC * 100) / 100;
+        this.historyC.push(sample);
+        if (this.historyC.length > 144) this.historyC.shift();
+        this.onHistory({
+          reset: false,
+          more: false,
+          msPerSample: this.historyMsPerSample,
+          tempsC: [sample],
+        });
+      }
     };
-    tick();
     this.timer = setInterval(tick, 1000);
   }
 
-  setSetpointF(tempF) {
-    this.sp = tempF;
+  setSetpoint(modeNum, tempC) {
+    if (modeNum === Mode.Crash) {
+      this.setpointCrashC = tempC;
+    } else {
+      this.setpointFermC = tempC;
+      if (this.settings.profile === Profile.Schedule && this.settings.steps.length > 0) {
+        this.settings.overrideOn = true;
+        this._emitSettings();
+      }
+    }
+    this._evaluate();
+    this._emitState();
+    return true;
+  }
+
+  setMode(modeNum, paused) {
+    const nextMode = modeNum === Mode.Crash ? Mode.Crash : Mode.Ferment;
+    if (nextMode === Mode.Crash && this.mode !== Mode.Crash) {
+      this.setpointCrashC = this.settings.crashDefaultC;
+    }
+    this.mode = nextMode;
+    this.paused = Boolean(paused);
+    this._evaluate();
+    this._emitState();
+    return true;
+  }
+
+  setUnits(celsius) {
+    this.celsius = Boolean(celsius);
+    this._emitState();
+    return true;
+  }
+
+  requestSync() {
+    this._emitState();
+    this._emitSettings();
+    this._emitFullHistory();
+    return true;
+  }
+
+  startDayCount() {
+    this.day = 1;
+    this._emitState();
+    return true;
+  }
+
+  setTuning(tuning, value) {
+    switch (tuning) {
+      case Tuning.HeatDiff:
+        if (value < 5 || value > 500) return false;
+        this.settings.heatDiffC = value / 100;
+        break;
+      case Tuning.CoolDiff:
+        if (value < 5 || value > 500) return false;
+        this.settings.coolDiffC = value / 100;
+        break;
+      case Tuning.HeatDelay:
+        if (value < 0 || value > 3600) return false;
+        this.settings.heatDelayS = value;
+        break;
+      case Tuning.CoolDelay:
+        if (value < 0 || value > 3600) return false;
+        this.settings.coolDelayS = value;
+        break;
+      case Tuning.CrashDefault:
+        if (value < -500 || value > 1500) return false;
+        this.settings.crashDefaultC = value / 100;
+        break;
+      default:
+        return false;
+    }
+    this._evaluate();
+    this._emitSettings();
+    this._emitState();
+    return true;
+  }
+
+  setProfile(profileNum) {
+    if (profileNum !== Profile.Constant && profileNum !== Profile.Schedule) return false;
+    if (profileNum === Profile.Schedule && this.settings.steps.length === 0) return false;
+    this.settings.profile = profileNum;
+    if (profileNum === Profile.Schedule) {
+      this.settings.step = 0;
+      this.settings.overrideOn = false;
+      this.setpointFermC = this.settings.steps[0].tempC;
+    }
+    this._evaluate();
+    this._emitSettings();
+    this._emitState();
+    return true;
+  }
+
+  setStep(step, tempC, rampH, holdH) {
+    if (step < 0 || step >= MAX_STEPS) return false;
+    if (tempC < -10 || tempC > 40 || holdH < 1 || holdH > 24 * 90 || rampH < 0 || rampH > 24 * 30) return false;
+    while (this.settings.steps.length <= step) {
+      this.settings.steps.push({ tempC, rampH, holdH });
+    }
+    this.settings.steps[step] = { tempC: toCC(tempC) / 100, rampH, holdH };
+    if (this.settings.profile === Profile.Schedule && this.settings.step === step && !this.settings.overrideOn) {
+      this.setpointFermC = this.settings.steps[step].tempC;
+    }
+    this._evaluate();
+    this._emitSettings();
+    this._emitState();
+    return true;
+  }
+
+  setStepCount(count) {
+    if (count < 0 || count > this.settings.steps.length) return false;
+    this.settings.steps = this.settings.steps.slice(0, count);
+    if (count === 0 && this.settings.profile === Profile.Schedule) {
+      this.settings.profile = Profile.Constant;
+      this.settings.overrideOn = false;
+    } else if (this.settings.step >= count && count > 0) {
+      this.settings.step = count - 1;
+    }
+    this._evaluate();
+    this._emitSettings();
+    this._emitState();
+    return true;
+  }
+
+  setClock(_unixS) {
+    this.onLog('Demo clock synced');
+    return true;
+  }
+
+  setBatch(_startUnixS, name) {
+    const clean = cmdSetBatch(0, name).name;
+    this.batch = clean || 'Manual';
+    if (this.settings.steps.length > 0) {
+      this.settings.profile = Profile.Schedule;
+      this.settings.step = 0;
+      this.settings.overrideOn = false;
+      this.setpointFermC = this.settings.steps[0].tempC;
+    }
+    this._evaluate();
+    this._emitSettings();
+    this._emitState();
+    return true;
+  }
+
+  factoryReset(resetId) {
+    const id = resetId & 0xffff;
+    if (!id || id === this.resetId) return false;
+    const keepTemp = this.tempC;
+    this.resetId = id;
+    this._initDefaults(false);
+    this.tempC = keepTemp;
+    this._evaluate();
+    this._emitSettings();
+    this._emitState();
     return true;
   }
 
   close() {
+    this.closed = true;
     clearInterval(this.timer);
     this.timer = null;
   }

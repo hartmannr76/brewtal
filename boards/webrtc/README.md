@@ -39,15 +39,25 @@ persists them to NVS.
      sends `{"auth":"<64 lowercase hex>"}`.
   4. Board verifies the digest in constant time via `mbedtls_md_hmac` and immediately clears the
      one-time challenge:
-     - **Valid:** replies `{"auth":"ok"}`, immediately pushes the first `State` snapshot, and
-       disconnects from the MQTT broker to free ~20 KB of TLS heap.
+     - **Valid:** replies `{"auth":"ok"}`, drains any pre-auth history chunks, injects
+       `Command::requestSync()` into `TeeControlPort` (so `Controller` immediately publishes fresh
+       `State`, `Settings`, and full 12 h `HistoryChunk[]`), and disconnects from the MQTT broker to
+       free ~20 KB of TLS heap.
      - **Invalid:** replies `{"auth":"denied"}` and resets the peer so signaling resumes immediately.
-  - While unauthenticated, the board never streams `State`, never accepts `{"sp":...}` or
-    `{"ping":...}` commands, and drops peers that fail to authenticate within **3 s**.
-- **Direct LAN DataChannel & Fast Recovery:** Once authenticated, the board streams JSON state every
-  1 s (plus immediately on setpoint changes). When the peer closes cleanly (DTLS `close_notify` /
-  SCTP `ABORT`, e.g. when a mobile browser backgrounds the tab) or after an **8 s** idle timeout
-  (PWA pings every 3 s), the peer resets and re-registers on MQTT immediately for the next client.
-- **DataChannel commands (authenticated client -> board):**
-  - `{"ping": <ms>}` -> `{"pong": <ms>}`
-  - `{"sp": <temp_f>}` (30.0–80.0 °F) -> injects `Command::setSetpoint` via `TeeControlPort`
+  - While unauthenticated, the board never streams `State`/`Settings`/`HistoryChunk`, never accepts
+    `wire_v1` commands or `{"ping":...}`, and drops peers that fail to authenticate within **3 s**.
+- **Direct LAN DataChannel (`wire_v1` Binary + JSON Control) & Fast Recovery:**
+  - **Text JSON frames (`PPID_STRING` = 51):** strictly for `{"hello":1}` / `{"challenge":"..."}` /
+    `{"auth":"..."}` / `{"auth":"ok"|"denied"}` and post-auth keepalive diagnostics
+    `{"ping":<ms>}` -> `{"pong":<ms>,"heap":...,"heap_min":...,"stack":...,"up":...}`.
+  - **Binary `wire_v1` frames (`PPID_BINARY` = 53, gated on `s_authed == true`):**
+    - Outbound (board -> PWA): `brew::codec::encode()` frames for `State` (on change or every 1 s),
+      `Settings` (on change / sync), and `HistoryChunk` (paced safely at 1 chunk per 10 ms to avoid
+      flooding SCTP buffers).
+    - Inbound (PWA -> board): `proto_ver == 1` frames decoded via `brew::codec::decode()` and
+      injected into `TeeControlPort`, supporting all 12 `Command` kinds (`SetSetpoint`, `SetMode`,
+      `SetUnits`, `RequestSync`, `StartDayCount`, `SetTuning`, `SetProfile`, `SetStep`,
+      `SetStepCount`, `SetClock`, `SetBatch`, `FactoryReset`).
+  - When the peer closes cleanly (DTLS `close_notify` / SCTP `ABORT`, e.g. when a mobile browser
+    backgrounds the tab) or after an **8 s** idle timeout (PWA pings every 3 s), the peer resets and
+    re-registers on MQTT immediately for the next client.

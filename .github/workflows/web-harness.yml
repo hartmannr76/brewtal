@@ -103,6 +103,7 @@ jobs:
           "
           node --check pwa/sw.js
           for f in pwa/js/*.js; do node --check "$f"; done
+          node test/test_wire_js.mjs
 
       - name: Configure
         run: emcmake cmake -S sim -B sim/build-web-480 -G Ninja -DCMAKE_BUILD_TYPE=Release -DBREW_DISP_SIZE=480

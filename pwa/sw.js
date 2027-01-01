@@ -1,4 +1,4 @@
-const CACHE = 'brewdial-pwa-v2';
+const CACHE = 'brewdial-pwa-v3';
 const ASSETS = [
   './',
   './index.html',
@@ -14,6 +14,7 @@ const ASSETS = [
   './js/setup.js',
   './js/store.js',
   './js/transport.js',
+  './js/wire_v1.js',
 ];
 
 self.addEventListener('install', (event) => {

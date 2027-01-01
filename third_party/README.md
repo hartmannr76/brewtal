@@ -34,14 +34,29 @@ GCM backends omitted).
   to `sizeof(buf) - 1` to prevent stack overflow on long lines and validate prefix/length on
   `a=fingerprint:sha-256 ` and `a=ice-ufrag:` to prevent out-of-bounds stack reads on short lines;
   transition to `PEER_CONNECTION_CLOSED` when `dtls_srtp_read()` returns
-  `MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY`.
+  `MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY`; added `peer_connection_datachannel_send_binary_sid()` (and
+  declaration in `peer_connection.h`) so a single DataChannel can send `PPID_BINARY` (53) `wire_v1`
+  frames alongside `PPID_STRING` (51) JSON auth/ping frames.
 - `libpeer/src/peer_signaling.c`: zero `g_ps` at the start of `peer_signaling_connect()` and
   validate URL/path parsing; use `cJSON_ParseWithLength(msg, size)` on MQTT payloads; fix upstream
   `!item && !cJSON_Is...` boolean typos to `!item || !cJSON_Is...` to prevent NULL dereference on
   malformed JSON-RPC messages.
 - `libpeer/src/sctp.c`: flush `SCTP_SACK` and `SCTP_COOKIE_ACK` before invoking `sctp->onmessage()`
   and `sctp->onopen()` so synchronous replies calling `sctp_outgoing_data()` do not overwrite the
-  pending control reply in the shared `sctp->buf` (which previously caused SCTP RTO retransmits).
+  pending control reply in the shared `sctp->buf` (which previously caused SCTP RTO retransmits);
+  allow bundled `SCTP_DATA` chunks in a single SCTP packet by removing the early `pos = len` exit
+  and explicitly zeroing `sack_chunk` gap/dup counters and `DATA_CHANNEL_ACK` padding bytes before
+  flushing replies across chunks.
+- `libpeer/src/agent.c`, `address.c`, `ice.c`, `stun.c`, `peer_connection.c`: implement RFC 8445
+  §7.3.1.3 peer-reflexive (`prflx`) remote candidate learning and §7.3.1.4 triggered connectivity
+  checks in `agent_process_stun_request()` after STUN FINGERPRINT + HMAC-SHA1 validation (deduplicated
+  by family+IP+port via a real `addr_equal()` implementation, bounded by `AGENT_MAX_CANDIDATES` /
+  `AGENT_MAX_CANDIDATE_PAIRS`, with `ICE_CANDIDATE_TYPE_PRFLX` type preference 110); keep polling
+  `agent_recv()` in `agent_connectivity_check()` even when SDP has 0 resolvable candidates (e.g.
+  `.local` mDNS); drive the active `nominated_pair` first in `agent_select_candidate_pair()`; require
+  source-address match in `agent_process_stun_response()`; harden STUN packet/attribute length bounds
+  in `stun.c` and `agent_recv()` and guard candidate/pair array limits across `agent.c` and
+  `peer_connection_add_ice_candidate()`.
 
 What was added: the two `library.json` manifests, `libsrtp/config/config.h` (replaces CMake's
 generated header), and the shim headers in each `export/` directory.

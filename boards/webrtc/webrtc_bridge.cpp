@@ -14,6 +14,7 @@
 #include "webrtc_bridge.h"
 #include "pair_auth.h"
 
+#include "brew/codec.h"
 #include "brew/drivers/esp32/wifi.h"
 
 #include <Arduino.h>   // Serial (USB-UART0) for Web Serial setup commands & synchronized logging
@@ -59,6 +60,7 @@ constexpr uint32_t kCheckingTimeoutMs = 20000;
 constexpr uint32_t kAuthTimeoutMs = 3000;
 constexpr uint32_t kPeerIdleTimeoutMs = 8000;
 constexpr uint32_t kStatePeriodMs = 1000;
+constexpr uint32_t kHistoryChunkPaceMs = 10;
 constexpr uint32_t kRamLogPeriodMs = 30000;
 
 drivers::EspWifi s_wifi;
@@ -75,7 +77,13 @@ bool s_need_reset = false;
 const char * s_reset_reason = nullptr;
 bool s_push_on_change = false;
 int s_sid = -1;
+uint16_t s_wire_seq = 0;
 uint32_t s_state_seen = 0;
+uint32_t s_settings_seen = 0;
+bool s_has_sent_state = false;
+bool s_has_sent_settings = false;
+State s_last_sent_state{};
+Settings s_last_sent_settings{};
 
 char s_ssid[kMaxSsidLen + 1] = {};
 char s_pass[kMaxPassLen + 1] = {};
@@ -90,6 +98,7 @@ uint32_t s_open_since = 0;
 uint32_t s_auth_since = 0;
 uint32_t s_last_rx_ms = 0;
 uint32_t s_last_state_ms = 0;
+uint32_t s_last_hist_ms = 0;
 uint32_t s_sig_retry_at = 0;
 uint32_t s_wifi_retry_at = 0;
 uint32_t s_wifi_join_since = 0;
@@ -133,13 +142,32 @@ void logRam(const char * stage)
          s_task ? static_cast<unsigned>(uxTaskGetStackHighWaterMark(s_task)) : 0u);
 }
 
-const char * actionName(Action a)
+int32_t toCenti(float c) { return static_cast<int32_t>(std::lround(c * 100.0f)); }
+
+bool stateChanged(const State & a, const State & b)
 {
-    switch(a) {
-        case Action::Cooling: return "cooling";
-        case Action::Heating: return "heating";
-        default:              return "idle";
+    return a.temp_valid != b.temp_valid || toCenti(a.setpoint_c[0]) != toCenti(b.setpoint_c[0]) ||
+           toCenti(a.setpoint_c[1]) != toCenti(b.setpoint_c[1]) || a.mode != b.mode || a.paused != b.paused ||
+           a.action != b.action || a.wanted != b.wanted || a.celsius != b.celsius || a.day != b.day ||
+           a.wait_s != b.wait_s || a.reset_id != b.reset_id || std::strncmp(a.batch, b.batch, State::kBatchLen) != 0;
+}
+
+bool settingsChanged(const Settings & a, const Settings & b)
+{
+    if(toCenti(a.heat_diff_c) != toCenti(b.heat_diff_c) || toCenti(a.cool_diff_c) != toCenti(b.cool_diff_c) ||
+       a.heat_delay_s != b.heat_delay_s || a.cool_delay_s != b.cool_delay_s ||
+       toCenti(a.crash_default_c) != toCenti(b.crash_default_c) || a.profile != b.profile || a.step != b.step ||
+       a.override_on != b.override_on || a.simulated != b.simulated || a.nsteps != b.nsteps) {
+        return true;
     }
+    const uint8_t n = a.nsteps > Settings::kMaxSteps ? Settings::kMaxSteps : a.nsteps;
+    for(uint8_t i = 0; i < n; ++i) {
+        if(toCenti(a.steps[i].temp_c) != toCenti(b.steps[i].temp_c) || a.steps[i].ramp_h != b.steps[i].ramp_h ||
+           a.steps[i].hold_h != b.steps[i].hold_h) {
+            return true;
+        }
+    }
+    return false;
 }
 
 void replyJson(cJSON * obj)
@@ -175,35 +203,46 @@ void clearAuthState()
     s_auth_since = 0;
 }
 
-void sendState(const State & s)
+void sendWireState(const State & s)
 {
     if(s_sid < 0 || !s_pc || !s_open || !s_authed) return;
-    const int mode_idx = (s.mode == Mode::Crash) ? static_cast<int>(Mode::Crash) : static_cast<int>(Mode::Ferment);
-    const float temp_f = std::isfinite(s.temp_c) ? c_to_f(s.temp_c) : 0.0f;
-    const float sp_f = std::isfinite(s.setpoint_c[mode_idx]) ? c_to_f(s.setpoint_c[mode_idx]) : 66.0f;
-    char buf[320];
-    const int n = std::snprintf(
-        buf, sizeof(buf),
-        "{\"id\":\"%s\",\"t\":%.2f,\"v\":%d,\"sp\":%.1f,\"mode\":\"%s\",\"paused\":%d,\"act\":\"%s\",\"want\":\"%s\","
-        "\"wait\":%u,\"heap\":%u,\"heap_min\":%u,\"stack\":%u,\"up\":%u}",
-        s_id, temp_f, s.temp_valid ? 1 : 0, sp_f, s.mode == Mode::Crash ? "crash" : "ferment", s.paused ? 1 : 0,
-        actionName(s.action), actionName(s.wanted), static_cast<unsigned>(s.wait_s),
-        static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
-        static_cast<unsigned>(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL)),
-        static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)), static_cast<unsigned>(ms() / 1000u));
-    if(n > 0 && static_cast<size_t>(n) < sizeof(buf)) {
-        peer_connection_datachannel_send_sid(s_pc, buf, static_cast<size_t>(n), static_cast<uint16_t>(s_sid));
+    uint8_t buf[codec::kMaxEncoded];
+    const size_t n = codec::encode(s, s_wire_seq++, buf, sizeof(buf));
+    if(n > 0) {
+        peer_connection_datachannel_send_binary_sid(s_pc, buf, n, static_cast<uint16_t>(s_sid));
+        s_last_sent_state = s;
+        s_has_sent_state = true;
+        s_last_state_ms = stampMs();
     }
 }
 
-void sendSnapshot()
+void sendWireSettings(const Settings & st)
 {
-    if(!s_authed) return;
-    State s;
-    if(s_port && s_port->snapshot(s)) {
-        s_last_state_ms = stampMs();
-        sendState(s);
+    if(s_sid < 0 || !s_pc || !s_open || !s_authed) return;
+    uint8_t buf[codec::kMaxEncoded];
+    const size_t n = codec::encode(st, s_wire_seq++, buf, sizeof(buf));
+    if(n > 0) {
+        peer_connection_datachannel_send_binary_sid(s_pc, buf, n, static_cast<uint16_t>(s_sid));
+        s_last_sent_settings = st;
+        s_has_sent_settings = true;
     }
+}
+
+void sendWireHistory(const HistoryChunk & h)
+{
+    if(s_sid < 0 || !s_pc || !s_open || !s_authed) return;
+    uint8_t buf[codec::kMaxEncoded];
+    const size_t n = codec::encode(h, s_wire_seq++, buf, sizeof(buf));
+    if(n > 0) {
+        peer_connection_datachannel_send_binary_sid(s_pc, buf, n, static_cast<uint16_t>(s_sid));
+    }
+}
+
+void drainStaleHistory()
+{
+    if(!s_port) return;
+    HistoryChunk drop;
+    while(s_port->pollHistory(drop)) {}
 }
 
 void onState(PeerConnectionState st, void *)
@@ -308,7 +347,18 @@ void onMessage(char * msg, size_t len, void *, uint16_t sid)
                 peer_connection_datachannel_send_sid(s_pc, out, static_cast<size_t>(n), sid);
             }
             WLOG("auth ok (sid=%u)", sid);
-            sendSnapshot();
+            /* Drop pre-auth buffered history chunks and request a fresh full sync (State + Settings + History). */
+            drainStaleHistory();
+            s_has_sent_state = false;
+            s_has_sent_settings = false;
+            s_state_seen = 0;
+            s_settings_seen = 0;
+            s_last_state_ms = 0;
+            s_last_hist_ms = 0;
+            if(s_port) {
+                (void)s_port->inject(Command::requestSync());
+                s_push_on_change = true;
+            }
             if(s_sig_up) {
                 stopSignaling();
                 logRam("signaling released");
@@ -327,31 +377,52 @@ void onMessage(char * msg, size_t len, void *, uint16_t sid)
         return;
     }
 
-    cJSON * j = cJSON_ParseWithLength(msg, len);
-    if(!j) {
-        WLOG("phone (sid %u): non-JSON (%u B)", sid, static_cast<unsigned>(len));
+    /* Post-auth binary wire_v1 command frame (proto_ver == 1). */
+    if(len >= codec::kHeaderSize && static_cast<uint8_t>(msg[0]) == codec::kProtoVersion) {
+        codec::Message m;
+        const codec::DecodeResult res = codec::decode(reinterpret_cast<const uint8_t *>(msg), len, m);
+        if(res != codec::DecodeResult::Ok || m.type != codec::MsgType::Command) {
+            WLOG("wire_v1 (sid %u): ignored frame (res=%u type=%u len=%u)", sid, static_cast<unsigned>(res),
+                 static_cast<unsigned>(m.type), static_cast<unsigned>(len));
+            return;
+        }
+        if(s_port) {
+            if(m.command.kind == Command::Kind::RequestSync) {
+                drainStaleHistory();
+                s_has_sent_state = false;
+                s_has_sent_settings = false;
+                s_settings_seen = 0;
+            }
+            else {
+                State cur;
+                (void)s_port->pollState(cur, s_state_seen);
+            }
+            if(!s_port->inject(m.command)) {
+                WLOG("wire_v1 (sid %u): command queue full (kind=%u)", sid, static_cast<unsigned>(m.command.kind));
+            }
+            else {
+                s_push_on_change = true;
+                WLOG("wire_v1: cmd kind=%u", static_cast<unsigned>(m.command.kind));
+            }
+        }
         return;
     }
 
-    const cJSON * sp = cJSON_GetObjectItem(j, "sp");
-    if(cJSON_IsNumber(sp) && std::isfinite(sp->valuedouble) && s_port) {
-        const float f = static_cast<float>(sp->valuedouble);
-        if(f >= 30.0f && f <= 80.0f) {
-            State cur;
-            /* Advance s_state_seen before injecting so pollState() in the main loop only fires
-             * after Controller::tick() publishes the post-command State. */
-            const bool have = s_port->pollState(cur, s_state_seen) || s_port->snapshot(cur);
-            const Mode mode = (have && cur.mode == Mode::Crash) ? Mode::Crash : Mode::Ferment;
-            s_port->inject(Command::setSetpoint(mode, f_to_c(f)));
-            s_push_on_change = true;
-            WLOG("phone: target %.1f F", f);
-        }
+    /* Post-auth text JSON control frames: ping -> pong (+ board RAM/uptime diagnostics). */
+    cJSON * j = cJSON_ParseWithLength(msg, len);
+    if(!j) {
+        WLOG("phone (sid %u): ignored frame (%u B)", sid, static_cast<unsigned>(len));
+        return;
     }
 
     const cJSON * ping = cJSON_GetObjectItem(j, "ping");
     if(cJSON_IsNumber(ping) && std::isfinite(ping->valuedouble) && s_pc) {
-        char out[64];
-        const int n = std::snprintf(out, sizeof(out), "{\"pong\":%.2f}", ping->valuedouble);
+        char out[160];
+        const int n = std::snprintf(
+            out, sizeof(out), "{\"pong\":%.2f,\"heap\":%u,\"heap_min\":%u,\"stack\":%u,\"up\":%u}", ping->valuedouble,
+            static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
+            static_cast<unsigned>(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL)),
+            static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)), static_cast<unsigned>(ms() / 1000u));
         if(n > 0 && static_cast<size_t>(n) < sizeof(out)) {
             peer_connection_datachannel_send_sid(s_pc, out, static_cast<size_t>(n), sid);
         }
@@ -373,11 +444,15 @@ void destroyPeer()
 {
     s_open = false;
     s_sid = -1;
+    s_wire_seq = 0;
     s_checking_since = 0;
     s_open_since = 0;
     s_last_rx_ms = 0;
     s_last_state_ms = 0;
+    s_last_hist_ms = 0;
     s_push_on_change = false;
+    s_has_sent_state = false;
+    s_has_sent_settings = false;
     clearAuthState();
     if(s_pc) {
         peer_connection_destroy(s_pc);
@@ -852,17 +927,30 @@ void webrtcTask(void *)
             resetPeerAndSignaling("channel open without traffic");
         }
 
-        /* Push State immediately when an authenticated phone setpoint change lands, or every 1 s while connected. */
+        /* Push binary wire_v1 State (on change or every 1 s), Settings (on change), and paced HistoryChunks. */
         if(s_open && s_authed && s_sid >= 0 && s_port) {
             State s;
-            if(s_push_on_change && s_port->pollState(s, s_state_seen)) {
+            const bool got_state = s_port->pollState(s, s_state_seen);
+            if(got_state && (s_push_on_change || !s_has_sent_state || stateChanged(s, s_last_sent_state))) {
                 s_push_on_change = false;
-                s_last_state_ms = after ? after : 1u;
-                sendState(s);
+                sendWireState(s);
             }
             else if(s_last_state_ms == 0 || elapsed(after, s_last_state_ms, kStatePeriodMs)) {
-                s_last_state_ms = after ? after : 1u;
-                if(s_port->snapshot(s)) sendState(s);
+                if(got_state || s_port->snapshot(s)) sendWireState(s);
+                else s_last_state_ms = after ? after : 1u;
+            }
+
+            Settings st;
+            if(s_port->pollSettings(st, s_settings_seen) && (!s_has_sent_settings || settingsChanged(st, s_last_sent_settings))) {
+                sendWireSettings(st);
+            }
+
+            if(s_last_hist_ms == 0 || elapsed(after, s_last_hist_ms, kHistoryChunkPaceMs)) {
+                HistoryChunk hc;
+                if(s_port->pollHistory(hc)) {
+                    sendWireHistory(hc);
+                    s_last_hist_ms = after ? after : 1u;
+                }
             }
         }
 
