@@ -43,7 +43,20 @@ GCM backends omitted).
   malformed JSON-RPC messages.
 - `libpeer/src/sctp.c`: flush `SCTP_SACK` and `SCTP_COOKIE_ACK` before invoking `sctp->onmessage()`
   and `sctp->onopen()` so synchronous replies calling `sctp_outgoing_data()` do not overwrite the
-  pending control reply in the shared `sctp->buf` (which previously caused SCTP RTO retransmits).
+  pending control reply in the shared `sctp->buf` (which previously caused SCTP RTO retransmits);
+  allow bundled `SCTP_DATA` chunks in a single SCTP packet by removing the early `pos = len` exit
+  and explicitly zeroing `sack_chunk` gap/dup counters and `DATA_CHANNEL_ACK` padding bytes before
+  flushing replies across chunks.
+- `libpeer/src/agent.c`, `address.c`, `ice.c`, `stun.c`, `peer_connection.c`: implement RFC 8445
+  §7.3.1.3 peer-reflexive (`prflx`) remote candidate learning and §7.3.1.4 triggered connectivity
+  checks in `agent_process_stun_request()` after STUN FINGERPRINT + HMAC-SHA1 validation (deduplicated
+  by family+IP+port via a real `addr_equal()` implementation, bounded by `AGENT_MAX_CANDIDATES` /
+  `AGENT_MAX_CANDIDATE_PAIRS`, with `ICE_CANDIDATE_TYPE_PRFLX` type preference 110); keep polling
+  `agent_recv()` in `agent_connectivity_check()` even when SDP has 0 resolvable candidates (e.g.
+  `.local` mDNS); drive the active `nominated_pair` first in `agent_select_candidate_pair()`; require
+  source-address match in `agent_process_stun_response()`; harden STUN packet/attribute length bounds
+  in `stun.c` and `agent_recv()` and guard candidate/pair array limits across `agent.c` and
+  `peer_connection_add_ice_candidate()`.
 
 What was added: the two `library.json` manifests, `libsrtp/config/config.h` (replaces CMake's
 generated header), and the shim headers in each `export/` directory.

@@ -127,6 +127,9 @@ void stun_parse_msg_buf(StunMessage* msg) {
   StunHeader* header = (StunHeader*)msg->buf;
 
   int length = ntohs(header->length) + sizeof(StunHeader);
+  if (length > (int)sizeof(msg->buf) || (msg->size > 0 && length > (int)msg->size)) {
+    return;
+  }
 
   int pos = sizeof(StunHeader);
 
@@ -150,53 +153,64 @@ void stun_parse_msg_buf(StunMessage* msg) {
     msg->stunmethod = STUN_METHOD_BINDING;
   }
 
-  while (pos < length) {
+  while (pos + (int)sizeof(StunAttribute) <= length) {
     StunAttribute* attr = (StunAttribute*)(msg->buf + pos);
+    uint16_t attr_len = ntohs(attr->length);
+    if (pos + (int)sizeof(StunAttribute) + (int)attr_len > length) {
+      break;
+    }
     memset(mask, 0, sizeof(mask));
     // LOGD("Attribute Type: 0x%04x", ntohs(attr->type));
-    // LOGD("Attribute Length: %d", ntohs(attr->length));
+    // LOGD("Attribute Length: %d", attr_len);
 
     switch (ntohs(attr->type)) {
       case STUN_ATTR_TYPE_MAPPED_ADDRESS:
-        stun_get_mapped_address(attr->value, mask, &msg->mapped_addr);
+        if (attr_len >= 8 && (attr->value[1] != STUN_FAMILY_IPV6 || attr_len >= 20)) {
+          stun_get_mapped_address(attr->value, mask, &msg->mapped_addr);
+        }
         break;
       case STUN_ATTR_TYPE_USERNAME:
         memset(msg->username, 0, sizeof(msg->username));
-        memcpy(msg->username, attr->value, ntohs(attr->length));
-        // LOGD("length = %d, Username %s", ntohs(attr->length), msg->username);
+        if (attr_len < sizeof(msg->username)) {
+          memcpy(msg->username, attr->value, attr_len);
+        }
+        // LOGD("length = %d, Username %s", attr_len, msg->username);
         break;
       case STUN_ATTR_TYPE_MESSAGE_INTEGRITY:
-        memcpy(msg->message_integrity, attr->value, ntohs(attr->length));
-
-        char message_integrity_hex[41];
-
-        for (int i = 0; i < 20; i++) {
-          sprintf(message_integrity_hex + 2 * i, "%02x", (uint8_t)msg->message_integrity[i]);
+        if (attr_len == sizeof(msg->message_integrity)) {
+          memcpy(msg->message_integrity, attr->value, attr_len);
         }
-
         break;
       case STUN_ATTR_TYPE_LIFETIME:
         break;
       case STUN_ATTR_TYPE_REALM:
         memset(msg->realm, 0, sizeof(msg->realm));
-        memcpy(msg->realm, attr->value, ntohs(attr->length));
+        if (attr_len < sizeof(msg->realm)) {
+          memcpy(msg->realm, attr->value, attr_len);
+        }
         LOGD("Realm %s", msg->realm);
         break;
       case STUN_ATTR_TYPE_NONCE:
         memset(msg->nonce, 0, sizeof(msg->nonce));
-        memcpy(msg->nonce, attr->value, ntohs(attr->length));
+        if (attr_len < sizeof(msg->nonce)) {
+          memcpy(msg->nonce, attr->value, attr_len);
+        }
         LOGD("Nonce %s", msg->nonce);
         break;
       case STUN_ATTR_TYPE_XOR_RELAYED_ADDRESS:
-        *((uint32_t*)mask) = htonl(MAGIC_COOKIE);
-        memcpy(mask + 4, header->transaction_id, sizeof(header->transaction_id));
-        LOGD("XOR Relayed Address");
-        stun_get_mapped_address(attr->value, mask, &msg->relayed_addr);
+        if (attr_len >= 8 && (attr->value[1] != STUN_FAMILY_IPV6 || attr_len >= 20)) {
+          *((uint32_t*)mask) = htonl(MAGIC_COOKIE);
+          memcpy(mask + 4, header->transaction_id, sizeof(header->transaction_id));
+          LOGD("XOR Relayed Address");
+          stun_get_mapped_address(attr->value, mask, &msg->relayed_addr);
+        }
         break;
       case STUN_ATTR_TYPE_XOR_MAPPED_ADDRESS:
-        *((uint32_t*)mask) = htonl(MAGIC_COOKIE);
-        memcpy(mask + 4, header->transaction_id, sizeof(header->transaction_id));
-        stun_get_mapped_address(attr->value, mask, &msg->mapped_addr);
+        if (attr_len >= 8 && (attr->value[1] != STUN_FAMILY_IPV6 || attr_len >= 20)) {
+          *((uint32_t*)mask) = htonl(MAGIC_COOKIE);
+          memcpy(mask + 4, header->transaction_id, sizeof(header->transaction_id));
+          stun_get_mapped_address(attr->value, mask, &msg->mapped_addr);
+        }
         break;
       case STUN_ATTR_TYPE_PRIORITY:
         break;
@@ -204,7 +218,9 @@ void stun_parse_msg_buf(StunMessage* msg) {
         // LOGD("Use Candidate");
         break;
       case STUN_ATTR_TYPE_FINGERPRINT:
-        memcpy(&msg->fingerprint, attr->value, ntohs(attr->length));
+        if (attr_len == sizeof(msg->fingerprint)) {
+          memcpy(&msg->fingerprint, attr->value, attr_len);
+        }
         // LOGD("Fingerprint: 0x%.4x", msg->fingerprint);
         break;
       case STUN_ATTR_TYPE_ICE_CONTROLLED:
@@ -217,7 +233,7 @@ void stun_parse_msg_buf(StunMessage* msg) {
         break;
     }
 
-    pos += 4 * ((ntohs(attr->length) + 3) / 4) + sizeof(StunAttribute);
+    pos += 4 * ((attr_len + 3) / 4) + sizeof(StunAttribute);
   }
 }
 
@@ -354,11 +370,21 @@ StunMsgType stun_is_stun_msg(uint8_t *buf, size_t size) {
 int stun_msg_is_valid(uint8_t* buf, size_t size, char* password) {
   StunMessage msg;
 
-  memcpy(msg.buf, buf, size);
+  if (!buf || !password || password[0] == '\0' ||
+      size < sizeof(StunHeader) + 24 + 8 || size > sizeof(msg.buf)) {
+    return -1;
+  }
 
-  stun_parse_msg_buf(&msg);
+  memset(&msg, 0, sizeof(msg));
+  memcpy(msg.buf, buf, size);
+  msg.size = size;
 
   StunHeader* header = (StunHeader*)msg.buf;
+  if (ntohs(header->length) + sizeof(StunHeader) != size) {
+    return -1;
+  }
+
+  stun_parse_msg_buf(&msg);
 
   // FINGERPRINT
   uint32_t fingerprint = 0;

@@ -316,6 +316,8 @@ void sctp_incoming_data(Sctp* sctp, char* buf, size_t len) {
         sack_chunk->common.length = htons(16);
         sack_chunk->cumulative_tsn_ack = data_chunk->tsn;
         sack_chunk->a_rwnd = htonl((uint32_t)sizeof(sctp->buf));
+        sack_chunk->number_of_gap_ack_blocks = 0;
+        sack_chunk->number_of_dup_tsns = 0;
         length = ntohs(sack_chunk->common.length) + sizeof(SctpHeader);
 
         if (ppid == DATA_CHANNEL_PPID_CONTROL && payload_len > 0 &&
@@ -333,6 +335,7 @@ void sctp_incoming_data(Sctp* sctp, char* buf, size_t len) {
           data_chunk->sqn = htons(ack_sequence);
           data_chunk->ppid = htonl(DATA_CHANNEL_PPID_CONTROL);
           data_chunk->length = htons(1 + sizeof(SctpDataChunk));
+          memset(data_chunk->data, 0, 4);
           data_chunk->data[0] = DATA_CHANNEL_ACK;
           length += ntohs(data_chunk->length);
         } else if (ppid == DATA_CHANNEL_PPID_DOMSTRING ||
@@ -346,7 +349,6 @@ void sctp_incoming_data(Sctp* sctp, char* buf, size_t len) {
                             sctp->userdata, sid);
           }
         }
-        pos = len;  // Do not handle other msg
       } break;
       case SCTP_INIT: {
         if (chunk_len < sizeof(SctpInitChunk)) {
