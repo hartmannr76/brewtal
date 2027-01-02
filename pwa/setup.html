@@ -28,20 +28,55 @@
     <main class="stack">
       <section id="cardConnect" class="card stack" aria-label="Connect over USB">
         <h2>1. Plug in your BrewDial control board</h2>
-        <p class="mute">Wi-Fi credentials travel strictly over the USB cable — no open hotspot or plaintext HTTP form. Works in desktop Chrome or Edge.</p>
+        <p class="mute">Flash BrewDial firmware or configure Wi-Fi strictly over the USB cable — no open hotspot or plaintext HTTP form. Works in desktop Chrome or Edge.</p>
         <div class="row" style="margin-top: 6px;">
           <button type="button" id="btnConnect" class="btn-primary">Connect Board over USB</button>
+          <button type="button" id="btnOpenFlasher" class="btn-ghost">Flash a brand-new board</button>
           <button type="button" id="btnConnectAny" class="btn-ghost btn-sm">Show all serial ports</button>
         </div>
         <p id="connectErr" class="err hidden" role="alert"></p>
       </section>
 
-      <section id="cardFlash" class="card stack hidden" aria-label="Board firmware check">
-        <h2>BrewDial firmware not detected</h2>
-        <p class="mute">This USB serial port did not reply to the BrewDial <span class="mono">@BD</span> probe. Flash BrewDial firmware first (or press RESET on the board), then click Recheck.</p>
+      <section id="cardFlash" class="card stack hidden" aria-label="BrewDial firmware installer">
+        <div class="row between">
+          <h2 id="flashHeading">Install BrewDial Firmware</h2>
+          <div id="fwMetaRow" class="fw-meta hidden">
+            <span id="fwVersionBadge" class="batch-pill batch-pill-accent"></span>
+            <span id="fwChipBadge" class="batch-pill">ESP32-S3</span>
+          </div>
+        </div>
+        <p id="flashLead" class="mute">Choose the firmware build matching your temperature probe. Saved Wi-Fi credentials and pairing keys stay intact unless you check Erase all flash.</p>
+
+        <p id="fwUnavailable" class="mute hidden" role="status"></p>
+
+        <fieldset id="fwVariantFieldset" class="fw-fieldset hidden">
+          <legend class="sr-only">Firmware variant</legend>
+          <div id="fwVariants" class="fw-variants" role="radiogroup" aria-label="Firmware variant"></div>
+        </fieldset>
+
+        <div id="fwEraseWrap" class="stack hidden">
+          <label class="fw-check" for="chkEraseAll">
+            <input type="checkbox" id="chkEraseAll">
+            <span>Erase all flash (factory wipe — clears saved Wi-Fi &amp; pairing key)</span>
+          </label>
+          <p id="eraseWarn" class="fw-warn hidden" role="alert">Factory wipe erases NVS storage on the board. You will need to re-enter Wi-Fi credentials and re-scan a new pairing QR code after flashing.</p>
+        </div>
+
+        <div id="flashProgressWrap" class="fw-progress-wrap hidden">
+          <div class="row between">
+            <span id="flashStatus" class="mute" role="status" aria-live="polite">Preparing…</span>
+            <span id="flashPct" class="mono num mute">0%</span>
+          </div>
+          <progress id="flashProgress" class="fw-progress" max="100" value="0" aria-labelledby="flashStatus"></progress>
+        </div>
+
+        <p id="flashErr" class="err hidden" role="alert"></p>
+
         <div class="row">
-          <button type="button" id="btnRecheck" class="btn-primary">Recheck Board</button>
-          <button type="button" id="btnDiscA" class="btn-ghost">Disconnect</button>
+          <button type="button" id="btnInstallFw" class="btn-primary">Install BrewDial Firmware</button>
+          <button type="button" id="btnRecheck" class="btn-ghost hidden">Recheck Board</button>
+          <button type="button" id="btnBackFromFlash" class="btn-ghost hidden">Back</button>
+          <button type="button" id="btnDiscA" class="btn-ghost hidden">Disconnect</button>
         </div>
       </section>
 
@@ -92,6 +127,7 @@
 
         <div class="row">
           <a id="btnOpenDial" class="link-btn btn-good" href="./">Open Live Dial →</a>
+          <button type="button" id="btnUpdateFw" class="btn-ghost">Update / Switch Firmware</button>
           <button type="button" id="btnRotateKey" class="btn-ghost">Rotate Pairing Key</button>
           <button type="button" id="btnChangeWifi" class="btn-ghost">Change Wi-Fi</button>
           <button type="button" id="btnForget" class="btn-danger">Forget Wi-Fi</button>

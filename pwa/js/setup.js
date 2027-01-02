@@ -1,13 +1,16 @@
 /**
- * Universal USB Setup & QR Companion (pwa/setup.html):
+ * Universal USB Setup, One-Click Web Flasher & QR Companion (pwa/setup.html):
  *   - Connects to a BrewDial ESP32-S3 over Web Serial (Chrome/Edge)
  *   - Filters port picker to known ESP32 USB-UART / native USB VIDs
+ *   - Flashes official 4-region BrewDial firmware directly in the browser via vendored esptool-js
+ *     (preserving NVS Wi-Fi & pairing key by default)
  *   - Auto-detects whether BrewDial is flashed & on Wi-Fi
  *   - Scans and saves home Wi-Fi directly over the USB wire (zero HTTP / open AP)
  *   - Displays a scannable QR code pointing straight at the hosted BrewDial PWA
  */
 
 import { drawQr } from './qr.js';
+import { flashVariant, loadManifest } from './flasher.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -23,8 +26,17 @@ let port = null;
 let reader = null;
 let writer = null;
 let keepReading = false;
+let readLoopPromise = null;
 const pending = new Map();
 let boardInfo = null;
+
+// Firmware installer state
+let fwManifest = null;
+let fwBaseUrl = './firmware/';
+let fwUnavailableReason = 'Loading firmware catalog…';
+let selectedVariantId = '';
+let flashEntryMode = 'fresh'; // 'fresh' | 'no-firmware' | 'update'
+let isFlashing = false;
 
 // Default PWA base points to the sibling BrewDial PWA (e.g. https://rhart.dev/brewtal/app/)
 const defaultBase = new URL('./', location.href).href;
@@ -59,6 +71,191 @@ function showCard(id) {
   });
 }
 
+function formatBytes(bytes) {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '';
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  return `${Math.round(bytes / 1024)} KB`;
+}
+
+function getSelectedVariant() {
+  if (!fwManifest || !Array.isArray(fwManifest.variants)) return null;
+  return fwManifest.variants.find((v) => v.id === selectedVariantId) || fwManifest.variants[0] || null;
+}
+
+function updateVariantSelectionUI() {
+  const cards = $('fwVariants').querySelectorAll('.fw-variant');
+  for (const card of cards) {
+    const radio = card.querySelector('input[type="radio"]');
+    const checked = Boolean(radio && radio.value === selectedVariantId);
+    if (radio) radio.checked = checked;
+    card.classList.toggle('is-selected', checked);
+  }
+}
+
+function renderFirmwareCatalog() {
+  const metaRow = $('fwMetaRow');
+  const unavail = $('fwUnavailable');
+  const fieldset = $('fwVariantFieldset');
+  const list = $('fwVariants');
+  const eraseWrap = $('fwEraseWrap');
+
+  list.textContent = '';
+
+  if (!fwManifest) {
+    metaRow.classList.add('hidden');
+    fieldset.classList.add('hidden');
+    eraseWrap.classList.add('hidden');
+    unavail.textContent = fwUnavailableReason || 'Prebuilt firmware images are not available on this server.';
+    unavail.classList.remove('hidden');
+    updateFlashCardButtons();
+    return;
+  }
+
+  unavail.classList.add('hidden');
+  const verParts = [];
+  if (fwManifest.version) verParts.push(`v${fwManifest.version}`);
+  if (fwManifest.commit) verParts.push(fwManifest.commit);
+  $('fwVersionBadge').textContent = verParts.join(' · ') || 'Prebuilt';
+  $('fwChipBadge').textContent = fwManifest.chipFamily || 'ESP32-S3';
+  metaRow.classList.remove('hidden');
+
+  if (!selectedVariantId || !fwManifest.variants.some((v) => v.id === selectedVariantId)) {
+    selectedVariantId = fwManifest.variants[0].id;
+  }
+
+  for (const variant of fwManifest.variants) {
+    const label = document.createElement('label');
+    label.className = 'fw-variant';
+    label.dataset.variantId = variant.id;
+
+    const radio = document.createElement('input');
+    radio.type = 'radio';
+    radio.name = 'fwVariant';
+    radio.value = variant.id;
+    radio.checked = variant.id === selectedVariantId;
+    radio.addEventListener('change', () => {
+      if (radio.checked) {
+        selectedVariantId = variant.id;
+        updateVariantSelectionUI();
+      }
+    });
+
+    const body = document.createElement('span');
+    body.className = 'fw-variant-body';
+
+    const top = document.createElement('span');
+    top.className = 'fw-variant-top';
+
+    const title = document.createElement('span');
+    title.className = 'fw-variant-name';
+    title.textContent = variant.name;
+
+    const totalBytes = (variant.parts || []).reduce((sum, p) => sum + (p.size || 0), 0);
+    const sizeBadge = document.createElement('span');
+    sizeBadge.className = 'mute mono num fw-variant-size';
+    sizeBadge.textContent = formatBytes(totalBytes);
+
+    top.append(title, sizeBadge);
+
+    const desc = document.createElement('span');
+    desc.className = 'mute fw-variant-desc';
+    desc.textContent = variant.description;
+
+    body.append(top, desc);
+    label.append(radio, body);
+    list.appendChild(label);
+  }
+
+  updateVariantSelectionUI();
+  fieldset.classList.remove('hidden');
+  eraseWrap.classList.remove('hidden');
+  updateFlashCardButtons();
+}
+
+function updateFlashCardButtons() {
+  const hasCatalog = Boolean(fwManifest);
+  const btnInstall = $('btnInstallFw');
+  const btnRecheck = $('btnRecheck');
+  const btnBack = $('btnBackFromFlash');
+  const btnDisc = $('btnDiscA');
+
+  btnInstall.disabled = isFlashing || !hasCatalog;
+  if (isFlashing) {
+    btnInstall.textContent = 'Flashing…';
+  } else if (port) {
+    btnInstall.textContent = 'Install BrewDial Firmware';
+  } else {
+    btnInstall.textContent = 'Select USB Port & Flash';
+  }
+
+  btnRecheck.classList.toggle('hidden', flashEntryMode !== 'no-firmware' || !port);
+  btnRecheck.disabled = isFlashing;
+
+  const showBack = flashEntryMode === 'fresh' || flashEntryMode === 'update';
+  btnBack.classList.toggle('hidden', !showBack);
+  btnBack.textContent = flashEntryMode === 'update' ? 'Back to Board' : 'Back';
+  btnBack.disabled = isFlashing;
+
+  btnDisc.classList.toggle('hidden', !port);
+  btnDisc.disabled = isFlashing;
+
+  const radios = $('fwVariants').querySelectorAll('input[type="radio"]');
+  for (const r of radios) r.disabled = isFlashing;
+  $('chkEraseAll').disabled = isFlashing;
+}
+
+function openFlasher(mode) {
+  flashEntryMode = mode;
+  $('flashErr').classList.add('hidden');
+  $('flashErr').textContent = '';
+
+  if (!isFlashing) {
+    $('flashProgressWrap').classList.add('hidden');
+    $('flashProgress').value = 0;
+    $('flashPct').textContent = '0%';
+    $('flashStatus').textContent = 'Preparing…';
+    $('chkEraseAll').checked = false;
+    $('eraseWarn').classList.add('hidden');
+  }
+
+  if (mode === 'no-firmware') {
+    $('flashHeading').textContent = 'BrewDial firmware not detected';
+    $('flashLead').textContent =
+      'This USB serial port did not reply to the BrewDial @BD probe. Install BrewDial firmware directly over USB below, or press RESET on the board and click Recheck.';
+  } else if (mode === 'update') {
+    const idLabel = boardInfo && boardInfo.id ? ` (${boardInfo.id})` : '';
+    $('flashHeading').textContent = 'Update or Switch Firmware';
+    $('flashLead').textContent =
+      `Install a new build or switch temperature probes on your board${idLabel}. Saved Wi-Fi credentials and pairing key stay intact by default.`;
+  } else {
+    $('flashHeading').textContent = 'Install BrewDial Firmware';
+    $('flashLead').textContent =
+      'Choose the firmware build matching your temperature probe, then select your ESP32-S3 board over USB. Saved Wi-Fi and pairing keys stay intact unless you check Erase all flash.';
+  }
+
+  updateFlashCardButtons();
+  showCard('cardFlash');
+}
+
+async function initFirmwareManifest() {
+  try {
+    const result = await loadManifest('./firmware/manifest.json');
+    if (result.available) {
+      fwManifest = result.manifest;
+      fwBaseUrl = result.baseUrl;
+      fwUnavailableReason = '';
+    } else {
+      fwManifest = null;
+      fwUnavailableReason = result.reason;
+    }
+  } catch (err) {
+    fwManifest = null;
+    fwUnavailableReason = `Firmware catalog unavailable: ${err.message}`;
+    log(`[flash] ${fwUnavailableReason}`);
+  }
+  renderFirmwareCatalog();
+}
+
 async function readLoop() {
   const dec = new TextDecoder();
   let buf = '';
@@ -87,6 +284,32 @@ async function readLoop() {
     }
   } catch (err) {
     if (keepReading) log(`[serial closed: ${err.message}]`);
+  }
+}
+
+async function openSerialSession(targetPort) {
+  await targetPort.open({ baudRate: 115200 });
+  try { await targetPort.setSignals({ dataTerminalReady: false, requestToSend: false }); } catch { /* ignore */ }
+  keepReading = true;
+  reader = targetPort.readable.getReader();
+  writer = targetPort.writable.getWriter();
+  readLoopPromise = readLoop();
+}
+
+async function releaseSerialSession({ closePort = true } = {}) {
+  keepReading = false;
+  for (const [, w] of pending) w.reject(new Error('USB session paused'));
+  pending.clear();
+  try { if (reader) { await reader.cancel(); } } catch { /* ignore */ }
+  if (readLoopPromise) {
+    try { await readLoopPromise; } catch { /* ignore */ }
+    readLoopPromise = null;
+  }
+  try { if (reader) { reader.releaseLock(); } } catch { /* ignore */ }
+  try { if (writer) { writer.releaseLock(); } } catch { /* ignore */ }
+  reader = writer = null;
+  if (closePort && port) {
+    try { await port.close(); } catch { /* ignore */ }
   }
 }
 
@@ -206,7 +429,7 @@ async function probeBoard() {
   }
   if (!info || info.app !== 'brewdial') {
     setConn('USB connected (no BrewDial)', 'warn');
-    showCard('cardFlash');
+    openFlasher('no-firmware');
     return;
   }
   boardInfo = info;
@@ -230,12 +453,7 @@ async function connectUsb(filtered = true) {
   }
   try {
     port = await navigator.serial.requestPort(filtered ? { filters: ESP_USB_FILTERS } : {});
-    await port.open({ baudRate: 115200 });
-    try { await port.setSignals({ dataTerminalReady: false, requestToSend: false }); } catch { /* ignore */ }
-    keepReading = true;
-    reader = port.readable.getReader();
-    writer = port.writable.getWriter();
-    readLoop();
+    await openSerialSession(port);
     await probeBoard();
   } catch (err) {
     if (err.name === 'NotFoundError') return; // user cancelled picker
@@ -246,15 +464,137 @@ async function connectUsb(filtered = true) {
 }
 
 async function disconnectUsb() {
-  keepReading = false;
-  for (const [, w] of pending) w.reject(new Error('USB disconnected'));
-  pending.clear();
-  try { if (reader) { await reader.cancel(); reader.releaseLock(); } } catch { /* ignore */ }
-  try { if (writer) { writer.releaseLock(); } } catch { /* ignore */ }
-  try { if (port) { await port.close(); } } catch { /* ignore */ }
-  port = reader = writer = null;
+  await releaseSerialSession({ closePort: true });
+  port = null;
+  boardInfo = null;
   setConn('USB disconnected', '');
   showCard('cardConnect');
+}
+
+/**
+ * Execute the full browser flashing workflow on the currently connected SerialPort
+ * (or prompt for one if entered via "Flash a brand-new board"), then wait for
+ * reboot, reopen the same SerialPort at 115200, and auto-probe the board.
+ *
+ * Optional dependency overrides exist solely for deterministic E2E verification.
+ */
+export async function installFirmware(overrides = {}) {
+  if (isFlashing) return;
+  $('flashErr').classList.add('hidden');
+  $('flashErr').textContent = '';
+
+  const variant = getSelectedVariant();
+  if (!fwManifest || !variant) {
+    $('flashErr').textContent = 'Firmware catalog is not available.';
+    $('flashErr').classList.remove('hidden');
+    return;
+  }
+
+  let targetPort = overrides.portOverride || port;
+  if (!targetPort) {
+    if (!('serial' in navigator)) {
+      $('flashErr').textContent = 'Web Serial requires Chrome or Edge on desktop.';
+      $('flashErr').classList.remove('hidden');
+      return;
+    }
+    try {
+      targetPort = await navigator.serial.requestPort({ filters: ESP_USB_FILTERS });
+      port = targetPort;
+    } catch (err) {
+      if (err.name === 'NotFoundError') return; // user cancelled picker
+      $('flashErr').textContent = err.message;
+      $('flashErr').classList.remove('hidden');
+      return;
+    }
+  } else if (overrides.portOverride) {
+    port = overrides.portOverride;
+  }
+
+  const eraseAll = $('chkEraseAll').checked;
+  if (eraseAll && !overrides.skipConfirm) {
+    const ok = window.confirm(
+      'Erase ALL flash memory on this board? Saved Wi-Fi credentials and the 256-bit pairing key will be permanently wiped.',
+    );
+    if (!ok) return;
+  }
+
+  isFlashing = true;
+  updateFlashCardButtons();
+  $('flashProgressWrap').classList.remove('hidden');
+  $('flashProgress').value = 0;
+  $('flashPct').textContent = '0%';
+  $('flashStatus').textContent = 'Preparing firmware…';
+  setConn('Flashing firmware…', 'warn');
+
+  const hadOpenSession = Boolean(reader || writer);
+  try {
+    if (hadOpenSession) {
+      log('[flash] Releasing active serial session for bootloader…');
+      await releaseSerialSession({ closePort: true });
+      await new Promise((r) => setTimeout(r, 60));
+    }
+
+    const flashOpts = {
+      port: targetPort,
+      variant,
+      manifest: fwManifest,
+      baseUrl: fwBaseUrl,
+      eraseAll,
+      onProgress: ({ percent, message }) => {
+        $('flashProgress').value = percent;
+        $('flashPct').textContent = `${percent}%`;
+        if (message) $('flashStatus').textContent = message;
+      },
+      onLog: (line) => log(line),
+    };
+    if (overrides.TransportClass) flashOpts.TransportClass = overrides.TransportClass;
+    if (overrides.ESPLoaderClass) flashOpts.ESPLoaderClass = overrides.ESPLoaderClass;
+    if (overrides.fetchImpl) flashOpts.fetchImpl = overrides.fetchImpl;
+
+    await flashVariant(flashOpts);
+
+    // Wait for ESP32-S3 to boot freshly flashed BrewDial firmware
+    const rebootWaitMs = typeof overrides.rebootWaitMs === 'number' ? overrides.rebootWaitMs : 1800;
+    $('flashStatus').textContent = 'Waiting for board to reboot…';
+    await new Promise((r) => setTimeout(r, rebootWaitMs));
+
+    try {
+      await openSerialSession(targetPort);
+    } catch (reopenErr) {
+      // Native USB-CDC boards can briefly re-enumerate after hard reset
+      log(`[flash] Board rebooted (re-open deferred: ${reopenErr.message})`);
+      port = null;
+      setConn('Firmware installed — reconnect USB', 'ok');
+      $('connectErr').textContent = 'Firmware installed! Click Connect Board over USB to continue setup.';
+      $('connectErr').classList.remove('hidden');
+      showCard('cardConnect');
+      return;
+    }
+
+    isFlashing = false;
+    updateFlashCardButtons();
+    await probeBoard();
+  } catch (err) {
+    log(`[flash error] ${err.message}`);
+    $('flashErr').textContent = err.message;
+    $('flashErr').classList.remove('hidden');
+    $('flashStatus').textContent = 'Flash failed.';
+    setConn('Flash failed', 'bad');
+
+    // Attempt to reopen serial session if we previously held it open
+    if (hadOpenSession && port) {
+      try {
+        await openSerialSession(port);
+        setConn(boardInfo && boardInfo.id ? `USB · ${boardInfo.id}` : 'USB connected', 'warn');
+      } catch {
+        port = null;
+        setConn('USB disconnected', '');
+      }
+    }
+  } finally {
+    isFlashing = false;
+    updateFlashCardButtons();
+  }
 }
 
 async function doScan() {
@@ -323,8 +663,21 @@ async function saveWifi(e) {
 }
 
 $('btnConnect').addEventListener('click', () => connectUsb(true));
+$('btnOpenFlasher').addEventListener('click', () => openFlasher('fresh'));
 $('btnConnectAny').addEventListener('click', () => connectUsb(false));
+$('btnInstallFw').addEventListener('click', () => installFirmware());
 $('btnRecheck').addEventListener('click', probeBoard);
+$('btnBackFromFlash').addEventListener('click', () => {
+  if (flashEntryMode === 'update' && boardInfo) {
+    showCard('cardReady');
+  } else {
+    showCard('cardConnect');
+  }
+});
+$('chkEraseAll').addEventListener('change', () => {
+  $('eraseWarn').classList.toggle('hidden', !$('chkEraseAll').checked);
+});
+$('btnUpdateFw').addEventListener('click', () => openFlasher('update'));
 $('btnScan').addEventListener('click', doScan);
 $('wifiForm').addEventListener('submit', saveWifi);
 $('btnChangeWifi').addEventListener('click', () => {
@@ -380,9 +733,11 @@ $('btnDiscC').addEventListener('click', disconnectUsb);
 
 if ('serial' in navigator) {
   navigator.serial.addEventListener('disconnect', (event) => {
-    if (port && event.target === port) {
+    if (port && event.target === port && !isFlashing) {
       log('[USB cable disconnected]');
       disconnectUsb();
     }
   });
 }
+
+initFirmwareManifest();

@@ -1,6 +1,8 @@
 # Builds the web test harness (real firmware on fake devices, compiled to WebAssembly),
-# smoke-tests it in Node and headless Chromium (Playwright), and publishes it to GitHub Pages.
-# Hardware-only (hardware/) and docs-only (docs/, *.md) PRs skip the Emscripten build while
+# compiles and exports the 3 ESP32-S3 WebRTC firmware variants for the one-click browser
+# flasher, smoke-tests the harness and PWA in Node and headless Chromium (Playwright),
+# and publishes everything to GitHub Pages.
+# Hardware-only (hardware/) and docs-only (docs/, *.md) PRs skip the builds while
 # still passing the `Web Gate` check.
 #
 # One-time setup: repo Settings -> Pages -> Build and deployment -> Source: "GitHub Actions".
@@ -42,6 +44,7 @@ jobs:
               - 'pwa/**'
               - 'sim/**'
               - 'test/**'
+              - 'third_party/**'
               - 'tools/**'
               - 'bench/**'
               - 'platformio.ini'
@@ -55,6 +58,80 @@ jobs:
           else
             echo "code=${{ steps.filter.outputs.code }}" >> "$GITHUB_OUTPUT"
           fi
+
+  firmware-web:
+    name: Firmware (Web Flasher)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Cache PlatformIO (pioarduino)
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.platformio-pioarduino
+            ~/.cache/pip
+          key: pio-${{ runner.os }}-${{ hashFiles('platformio.ini') }}
+          restore-keys: |
+            pio-${{ runner.os }}-
+
+      - name: Install PlatformIO
+        run: python -m pip install --upgrade platformio
+
+      - name: Build controller_devkit_webrtc
+        run: pio run -e controller_devkit_webrtc
+
+      - name: Build controller_devkit_webrtc_ds18b20
+        run: pio run -e controller_devkit_webrtc_ds18b20
+
+      - name: Build controller_devkit_webrtc_pt100
+        run: pio run -e controller_devkit_webrtc_pt100
+
+      - name: Export web flasher firmware bundle
+        run: python tools/export_web_firmware.py --out firmware-web
+
+      - name: Validate firmware manifest & SHA-256 digests
+        run: |
+          python - <<'PY'
+          import hashlib, json
+          from pathlib import Path
+
+          root = Path("firmware-web")
+          manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
+          assert manifest["schema"] == 1, f"Unexpected schema: {manifest['schema']}"
+          assert manifest["chipFamily"] == "ESP32-S3", f"Unexpected chipFamily: {manifest['chipFamily']}"
+          ids = [v["id"] for v in manifest["variants"]]
+          assert ids == ["demo", "ds18b20", "pt100"], f"Unexpected variants: {ids}"
+
+          nvs_start, nvs_end = 0x9000, 0xE000
+          for v in manifest["variants"]:
+              assert len(v["parts"]) == 4, f"Expected 4 parts in {v['id']}"
+              for p in v["parts"]:
+                  rel = p["path"]
+                  assert not rel.startswith("/") and ".." not in rel.split("/") and ":" not in rel
+                  fp = root / rel
+                  data = fp.read_bytes()
+                  assert len(data) == p["size"], f"Size mismatch for {rel}"
+                  digest = hashlib.sha256(data).hexdigest()
+                  assert digest == p["sha256"], f"SHA-256 mismatch for {rel}"
+                  end = p["offset"] + p["size"]
+                  assert end <= nvs_start or p["offset"] >= nvs_end, f"NVS overlap in {rel}"
+          print(f"Validated firmware-web manifest ({len(ids)} variants, all SHA-256 & NVS bounds OK)")
+          PY
+
+      - name: Upload firmware-web artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: firmware-web
+          path: firmware-web
+          retention-days: 1
+          if-no-files-found: error
 
   build:
     name: Build & E2E
@@ -100,9 +177,13 @@ jobs:
               const p = path.join('pwa', rel);
               if (!fs.existsSync(p)) throw new Error('Missing SW asset: ' + p);
             }
+            if (!sw.includes('/firmware/')) {
+              throw new Error('pwa/sw.js must bypass caching for /firmware/');
+            }
           "
           node --check pwa/sw.js
           for f in pwa/js/*.js; do node --check "$f"; done
+          node --check pwa/vendor/esptool-js/bundle.js
           node test/test_wire_js.mjs
 
       - name: Configure
@@ -175,13 +256,80 @@ jobs:
           rm -f site/app/README.md
           touch site/.nojekyll
 
+      - name: Upload base site artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-site-base
+          path: site
+          include-hidden-files: true
+          retention-days: 1
+          if-no-files-found: error
+
+  package:
+    name: Package Pages
+    needs: [build, firmware-web]
+    if: needs.build.result == 'success' && needs.firmware-web.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Download base site artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: web-site-base
+          path: site
+
+      - name: Download firmware-web artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: firmware-web
+          path: site/app/firmware
+
+      - name: Finalize & verify Pages bundle
+        run: |
+          touch site/.nojekyll
+          python - <<'PY'
+          import hashlib, json
+          from pathlib import Path
+
+          site = Path("site")
+          for req in [
+              ".nojekyll",
+              "index.html",
+              "brew_web.js",
+              "app/index.html",
+              "app/setup.html",
+              "app/sw.js",
+              "app/js/flasher.js",
+              "app/vendor/esptool-js/bundle.js",
+              "app/vendor/esptool-js/LICENSE",
+              "app/firmware/manifest.json",
+          ]:
+              p = site / req
+              assert p.is_file(), f"Missing required Pages file: {req}"
+
+          fw_root = site / "app" / "firmware"
+          manifest = json.loads((fw_root / "manifest.json").read_text(encoding="utf-8"))
+          assert manifest["schema"] == 1
+          assert manifest["chipFamily"] == "ESP32-S3"
+          assert [v["id"] for v in manifest["variants"]] == ["demo", "ds18b20", "pt100"]
+          for v in manifest["variants"]:
+              for part in v["parts"]:
+                  data = (fw_root / part["path"]).read_bytes()
+                  assert len(data) == part["size"]
+                  assert hashlib.sha256(data).hexdigest() == part["sha256"]
+          print("Pages bundle verified: WASM harness + PWA + 3 ESP32-S3 firmware variants.")
+          PY
+
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site
 
   web-gate:
     name: Web Gate
-    needs: [changes, build]
+    needs: [changes, build, firmware-web, package]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -189,7 +337,9 @@ jobs:
         run: |
           for result in \
             "changes:${{ needs.changes.result }}" \
-            "build:${{ needs.build.result }}"; do
+            "build:${{ needs.build.result }}" \
+            "firmware-web:${{ needs.firmware-web.result }}" \
+            "package:${{ needs.package.result }}"; do
             name="${result%%:*}"
             status="${result#*:}"
             echo "  $name -> $status"
@@ -201,7 +351,7 @@ jobs:
 
   deploy:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    needs: build
+    needs: package
     runs-on: ubuntu-latest
     permissions:
       pages: write

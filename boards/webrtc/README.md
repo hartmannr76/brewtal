@@ -1,14 +1,61 @@
-# WebRTC + USB Serial Provisioning (`controller_devkit_webrtc`)
+# WebRTC + USB Serial Provisioning (`controller_devkit_webrtc*`)
 
 Adds direct-LAN WebRTC DataChannel connectivity (`third_party/libpeer` + `third_party/libsrtp`)
-and `@BD` USB Web Serial Wi-Fi onboarding to `controller_devkit` on ESP32-S3 (works without PSRAM).
+and `@BD` USB Web Serial Wi-Fi onboarding to `controller_devkit` on ESP32-S3 (8 MB flash, works
+without PSRAM).
+
+## Environments
+
+All three environments share `[controller_devkit_webrtc_base]` in `platformio.ini` (`default_8MB.csv`,
+`BREW_WEBRTC=1`, `libpeer` + `libsrtp2`):
+
+| PlatformIO Env | Web Flasher ID | Probe / Mode | Flags |
+|---|---|---|---|
+| `controller_devkit_webrtc` | `demo` | Demo (Simulated Fermenter, no probe required) | `BREW_DEMO=1`, `BREW_WEBRTC=1` |
+| `controller_devkit_webrtc_ds18b20` | `ds18b20` | Real DS18B20 1-Wire probe on GPIO5 + relays | `BREW_WEBRTC=1` |
+| `controller_devkit_webrtc_pt100` | `pt100` | Real 3-wire PT100 RTD on MAX31865 SPI + relays | `BREW_PROBE_MAX31865=1`, `BREW_WEBRTC=1` |
 
 ## Build & Flash
 
 ```powershell
+# Build any variant (demo / ds18b20 / pt100):
 & "$env:USERPROFILE\.platformio-pioarduino\penv\Scripts\pio.exe" run -e controller_devkit_webrtc
+& "$env:USERPROFILE\.platformio-pioarduino\penv\Scripts\pio.exe" run -e controller_devkit_webrtc_ds18b20
+& "$env:USERPROFILE\.platformio-pioarduino\penv\Scripts\pio.exe" run -e controller_devkit_webrtc_pt100
+
+# Upload over USB serial:
 & "$env:USERPROFILE\.platformio-pioarduino\penv\Scripts\pio.exe" run -e controller_devkit_webrtc -t upload --upload-port COM7
 ```
+
+## Web Flasher Firmware Packaging (`tools/export_web_firmware.py`)
+
+To package all three built variants for the browser Web Serial flasher (`pwa/setup.html`):
+
+```powershell
+& "$env:USERPROFILE\.platformio-pioarduino\penv\Scripts\python.exe" tools/export_web_firmware.py --out "$env:TEMP\bd_fw"
+```
+
+CLI options:
+`python tools/export_web_firmware.py --out <outdir> [--pio-dir .pio/build] [--commit <sha>] [--version <ver>] [--boot-app0 <path>]`
+
+### ESP32-S3 Flash Layout & NVS Preservation
+
+`export_web_firmware.py` exports **4 discrete flash region binaries** per variant (and NEVER exports
+the padded `0x0` `firmware.factory.bin` image) so updating or switching firmware variants in the
+browser leaves the NVS partition untouched:
+
+| Region | Offset | Size | Preserved on update? |
+|---|---:|---:|---|
+| `bootloader.bin` | `0x0` | ~20 KB (`<= 0x8000`) | Flashed |
+| `partitions.bin` | `0x8000` | 3 KB (`<= 0x1000`) | Flashed |
+| **`nvs` (`brew_wifi` + `brewdial`)** | **`0x9000`** | **20 KB (`0x5000`)** | **Untouched (preserves Wi-Fi & `pair_key`)** |
+| `boot_app0.bin` (`otadata`) | `0xe000` | 8 KB (`0x2000`) | Flashed |
+| `firmware.bin` (`app0`) | `0x10000` | ~1.1 MB (`<= 3.3 MB`) | Flashed |
+
+The exporter parses the compiled `partitions.bin`, validates ESP32-S3 image headers (`0xE9`),
+verifies zero overlap with `0x9000..0xdfff`, and writes SHA-256 checksums for every region into
+`<outdir>/manifest.json` (`flashMode: "dio"`, `flashFreq: "80m"`, `flashSize: "8MB"`). Never commit
+exported `.bin` files into git.
 
 ## USB Web Serial Protocol (`@BD`, UART0 115200 8N1)
 

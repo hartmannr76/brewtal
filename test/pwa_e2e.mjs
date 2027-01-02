@@ -30,6 +30,7 @@
  *      - qr.js renders crisp, non-blank QR canvases for legacy and M2 fragment pairing URLs
  */
 
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import { createRequire } from 'node:module';
@@ -65,10 +66,92 @@ const MIME = {
   '.png': 'image/png',
   '.svg': 'image/svg+xml',
   '.ico': 'image/x-icon',
+  '.bin': 'application/octet-stream',
   '.txt': 'text/plain; charset=utf-8',
 };
 
-function startServer(rootDir) {
+function buildMockFirmwareFixtures() {
+  const virtualFiles = new Map();
+  const sha256 = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
+
+  const makePart = (relPath, offset, size, seedByte) => {
+    const buf = Buffer.alloc(size);
+    for (let i = 0; i < size; i++) buf[i] = (seedByte + i * 17) & 0xff;
+    virtualFiles.set(`firmware/${relPath}`, {
+      contentType: 'application/octet-stream',
+      body: buf,
+    });
+    return { path: relPath, offset, size, sha256: sha256(buf) };
+  };
+
+  const variants = [
+    {
+      id: 'demo',
+      env: 'controller_devkit_webrtc',
+      name: 'Demo (Simulated Fermenter)',
+      description: 'No probe required — simulates a fermenter for testing the PWA.',
+      parts: [
+        makePart('demo/bootloader.bin', 0x0, 256, 0x11),
+        makePart('demo/partitions.bin', 0x8000, 128, 0x22),
+        makePart('demo/boot_app0.bin', 0xe000, 128, 0x33),
+        makePart('demo/firmware.bin', 0x10000, 4096, 0x44),
+      ],
+    },
+    {
+      id: 'ds18b20',
+      env: 'controller_devkit_webrtc_ds18b20',
+      name: 'DS18B20 1-Wire Probe',
+      description: 'Real DS18B20 waterproof 1-Wire probe + heat/cool relays over WebRTC.',
+      parts: [
+        makePart('ds18b20/bootloader.bin', 0x0, 256, 0x51),
+        makePart('ds18b20/partitions.bin', 0x8000, 128, 0x52),
+        makePart('ds18b20/boot_app0.bin', 0xe000, 128, 0x53),
+        makePart('ds18b20/firmware.bin', 0x10000, 4096, 0x54),
+      ],
+    },
+    {
+      id: 'pt100',
+      env: 'controller_devkit_webrtc_pt100',
+      name: 'MAX31865 PT100 RTD',
+      description: 'Real MAX31865 SPI PT100 RTD probe + heat/cool relays over WebRTC.',
+      parts: [
+        makePart('pt100/bootloader.bin', 0x0, 256, 0x61),
+        makePart('pt100/partitions.bin', 0x8000, 128, 0x62),
+        makePart('pt100/boot_app0.bin', 0xe000, 128, 0x63),
+        makePart('pt100/firmware.bin', 0x10000, 4096, 0x64),
+      ],
+    },
+  ];
+
+  const manifest = {
+    schema: 1,
+    chipFamily: 'ESP32-S3',
+    version: '0.1.0',
+    commit: '7cdb82b',
+    builtAt: '2027-01-01T20:00:00Z',
+    flashMode: 'dio',
+    flashFreq: '80m',
+    flashSize: '8MB',
+    variants,
+  };
+
+  virtualFiles.set('firmware/manifest.json', {
+    contentType: 'application/json; charset=utf-8',
+    body: Buffer.from(JSON.stringify(manifest, null, 2)),
+  });
+
+  // Corrupted binary (same size as demo/firmware.bin, flipped byte) for SHA-256 rejection test
+  const badBuf = Buffer.from(virtualFiles.get('firmware/demo/firmware.bin').body);
+  badBuf[0] ^= 0xff;
+  virtualFiles.set('firmware-corrupt/demo/firmware.bin', {
+    contentType: 'application/octet-stream',
+    body: badBuf,
+  });
+
+  return { virtualFiles, manifest };
+}
+
+function startServer(rootDir, virtualFiles = new Map()) {
   const root = path.resolve(rootDir);
   const notFoundPaths = [];
   return new Promise((resolve, reject) => {
@@ -84,6 +167,16 @@ function startServer(rootDir) {
       }
       if (rel === '/' || rel === '') rel = 'index.html';
       else rel = rel.replace(/^\/+/, '');
+
+      if (virtualFiles.has(rel)) {
+        const entry = virtualFiles.get(rel);
+        res.writeHead(200, {
+          'Content-Type': entry.contentType,
+          'Cache-Control': 'no-store',
+        });
+        res.end(entry.body);
+        return;
+      }
 
       let file = path.resolve(root, rel);
       if (file !== root && !file.startsWith(root + path.sep)) {
@@ -229,7 +322,8 @@ async function run() {
     process.exit(1);
   }
 
-  const { server, port, notFoundPaths } = await startServer(dir);
+  const { virtualFiles, manifest: mockFwManifest } = buildMockFirmwareFixtures();
+  const { server, port, notFoundPaths } = await startServer(dir, virtualFiles);
   const baseUrl = `http://localhost:${port}`;
   const browser = await chromium.launch({ headless: !headed, slowMo: headed ? 250 : 0 });
 
@@ -839,6 +933,28 @@ async function run() {
       `fragment pairing saved board bd-test1234 & 43-char key to localStorage (switcher="${fragState.switcher}")`
     );
 
+    // Verify SW does NOT cache /firmware/ assets
+    const swFwBypass = await page.evaluate(async () => {
+      const res = await fetch('./firmware/manifest.json', { cache: 'no-store' });
+      const ok = res.ok;
+      const binRes = await fetch('./firmware/demo/bootloader.bin', { cache: 'no-store' });
+      const binOk = binRes.ok;
+      const cacheNames = await caches.keys();
+      const cachedFwUrls = [];
+      for (const name of cacheNames) {
+        const cache = await caches.open(name);
+        const reqs = await cache.keys();
+        for (const r of reqs) {
+          if (r.url.includes('/firmware/')) cachedFwUrls.push(r.url);
+        }
+      }
+      return { ok, binOk, cacheNames, cachedFwUrls };
+    });
+    check(
+      swFwBypass.ok && swFwBypass.binOk && swFwBypass.cachedFwUrls.length === 0 && swFwBypass.cacheNames.includes('brewdial-pwa-v4'),
+      `sw.js (${swFwBypass.cacheNames.join(',')}) bypassed caching for /firmware/ (cachedFw=${swFwBypass.cachedFwUrls.length})`
+    );
+
     check(
       mobileErrors.length === 0,
       mobileErrors.length === 0 ? 'zero console/page errors on index.html' : `errors: ${mobileErrors.join('; ')}`
@@ -872,11 +988,332 @@ async function run() {
 
     const connectVisible = await setupPage.isVisible('#cardConnect');
     const btnConnectVisible = await setupPage.isVisible('#btnConnect');
+    const btnOpenFlasherVisible = await setupPage.isVisible('#btnOpenFlasher');
     const btnAnyVisible = await setupPage.isVisible('#btnConnectAny');
-    check(connectVisible && btnConnectVisible && btnAnyVisible, 'setup.html connect card and USB buttons render cleanly');
+    check(
+      connectVisible && btnConnectVisible && btnOpenFlasherVisible && btnAnyVisible,
+      'setup.html connect card, USB buttons, and Flash button render cleanly'
+    );
 
     const ovSetup = await hasNoHorizontalOverflow(setupPage);
     check(ovSetup.ok, `setup.html has no horizontal overflow (${ovSetup.scrollWidth} <= ${ovSetup.innerWidth})`);
+
+    // Open Firmware Installer from #cardConnect ("Flash a brand-new board")
+    await setupPage.click('#btnOpenFlasher');
+    await setupPage.waitForSelector('#cardFlash:not(.hidden)', { timeout: 5000 });
+    await setupPage.waitForSelector('#fwVariants .fw-variant', { timeout: 5000 });
+
+    const fwUi0 = await setupPage.evaluate(() => {
+      const cards = Array.from(document.querySelectorAll('#fwVariants .fw-variant')).map((el) => ({
+        id: el.dataset.variantId,
+        text: el.textContent.replace(/\s+/g, ' ').trim(),
+        checked: Boolean(el.querySelector('input[type="radio"]')?.checked),
+      }));
+      return {
+        version: document.getElementById('fwVersionBadge')?.textContent?.trim() || '',
+        chip: document.getElementById('fwChipBadge')?.textContent?.trim() || '',
+        eraseChecked: Boolean(document.getElementById('chkEraseAll')?.checked),
+        eraseWarnHidden: Boolean(document.getElementById('eraseWarn')?.classList.contains('hidden')),
+        cards,
+      };
+    });
+    check(
+      fwUi0.version === 'v0.1.0 · 7cdb82b' && fwUi0.chip === 'ESP32-S3' &&
+      fwUi0.cards.length === 3 &&
+      fwUi0.cards[0].id === 'demo' && fwUi0.cards[0].checked &&
+      fwUi0.cards[1].id === 'ds18b20' && fwUi0.cards[2].id === 'pt100' &&
+      !fwUi0.eraseChecked && fwUi0.eraseWarnHidden,
+      `setup.html loaded 3 firmware variants (${fwUi0.version}, ${fwUi0.chip}, default=demo, eraseAll=false)`
+    );
+
+    // Switch variants (Demo -> DS18B20 -> PT100 -> Demo) and toggle #chkEraseAll warning
+    await setupPage.click('#fwVariants .fw-variant[data-variant-id="ds18b20"]');
+    const dsSelected = await setupPage.evaluate(() => document.querySelector('input[name="fwVariant"]:checked')?.value || '');
+    await setupPage.click('#fwVariants .fw-variant[data-variant-id="pt100"]');
+    const ptSelected = await setupPage.evaluate(() => document.querySelector('input[name="fwVariant"]:checked')?.value || '');
+    await setupPage.click('#fwVariants .fw-variant[data-variant-id="demo"]');
+    const demoSelected = await setupPage.evaluate(() => document.querySelector('input[name="fwVariant"]:checked')?.value || '');
+    check(
+      dsSelected === 'ds18b20' && ptSelected === 'pt100' && demoSelected === 'demo',
+      `firmware variant switching works (${dsSelected} -> ${ptSelected} -> ${demoSelected})`
+    );
+
+    await setupPage.check('#chkEraseAll');
+    const warnShown = await setupPage.isVisible('#eraseWarn');
+    const ovFlashDesktop = await hasNoHorizontalOverflow(setupPage);
+    await setupPage.uncheck('#chkEraseAll');
+    const warnHiddenAgain = await setupPage.isHidden('#eraseWarn');
+    check(warnShown && warnHiddenAgain, '#chkEraseAll toggles #eraseWarn visibility cleanly');
+    check(ovFlashDesktop.ok, `setup.html #cardFlash has no horizontal overflow on desktop (${ovFlashDesktop.scrollWidth} <= ${ovFlashDesktop.innerWidth})`);
+
+    // Direct unit checks on flasher.js (validateManifest, sha256Hex, SHA-256 mismatch, wrong-chip abort)
+    const flasherUnit = await setupPage.evaluate(async (manifestFixture) => {
+      const { validateManifest, sha256Hex, downloadAndVerifyParts, flashVariant } = await import('./js/flasher.js');
+
+      const throwsFor = (fn) => {
+        try { fn(); return false; } catch { return true; }
+      };
+      const rejectsFor = async (fn) => {
+        try { await fn(); return false; } catch { return true; }
+      };
+
+      // Known SHA-256("brewdial")
+      const helloHash = await sha256Hex(new TextEncoder().encode('brewdial'));
+      const validOk = validateManifest(manifestFixture).schema === 1;
+
+      const badSchema = throwsFor(() => validateManifest({ ...manifestFixture, schema: 2 }));
+      const badChip = throwsFor(() => validateManifest({ ...manifestFixture, chipFamily: 'ESP32' }));
+      const badPathTraversal = throwsFor(() => validateManifest({
+        ...manifestFixture,
+        variants: [{
+          ...manifestFixture.variants[0],
+          parts: [{ ...manifestFixture.variants[0].parts[0], path: '../secret.bin' }],
+        }],
+      }));
+      const badExternalUrl = throwsFor(() => validateManifest({
+        ...manifestFixture,
+        variants: [{
+          ...manifestFixture.variants[0],
+          parts: [{ ...manifestFixture.variants[0].parts[0], path: 'https://evil.test/fw.bin' }],
+        }],
+      }));
+      const nvsOverlapBlocked = throwsFor(() => validateManifest({
+        ...manifestFixture,
+        variants: [{
+          ...manifestFixture.variants[0],
+          parts: [{ ...manifestFixture.variants[0].parts[1], offset: 0x8000, size: 0x2000 }],
+        }],
+      }));
+      const nvsOverlapAllowedWithFlag = validateManifest({
+        ...manifestFixture,
+        variants: [{
+          ...manifestFixture.variants[0],
+          parts: [{ ...manifestFixture.variants[0].parts[1], offset: 0x8000, size: 0x2000 }],
+        }],
+      }, { allowNvsOverlap: true }).schema === 1;
+
+      // SHA-256 mismatch against corrupted in-memory binary must reject before touching chip
+      const corruptVariant = {
+        ...manifestFixture.variants[0],
+        parts: [manifestFixture.variants[0].parts[3]],
+      };
+      const shaMismatchRejected = await rejectsFor(() =>
+        downloadAndVerifyParts(corruptVariant, new URL('./firmware-corrupt/', location.href).href)
+      );
+
+      // Wrong chip (ESP32-C3) must reject AND still call transport.disconnect()
+      let wrongChipDisconnected = false;
+      class WrongChipTransport {
+        async disconnect() { wrongChipDisconnected = true; }
+      }
+      class WrongChipLoader {
+        constructor() { this.chip = { CHIP_NAME: 'ESP32-C3' }; }
+        async main() { return 'ESP32-C3 (revision v0.4)'; }
+        async writeFlash() { throw new Error('writeFlash must not run on wrong chip'); }
+      }
+      const wrongChipRejected = await rejectsFor(() =>
+        flashVariant({
+          port: {},
+          variant: manifestFixture.variants[0],
+          manifest: manifestFixture,
+          baseUrl: new URL('./firmware/', location.href).href,
+          TransportClass: WrongChipTransport,
+          ESPLoaderClass: WrongChipLoader,
+        })
+      );
+
+      return {
+        helloHash,
+        validOk,
+        badSchema,
+        badChip,
+        badPathTraversal,
+        badExternalUrl,
+        nvsOverlapBlocked,
+        nvsOverlapAllowedWithFlag,
+        shaMismatchRejected,
+        wrongChipRejected,
+        wrongChipDisconnected,
+      };
+    }, mockFwManifest);
+
+    const expectedBrewdialSha = crypto.createHash('sha256').update('brewdial').digest('hex');
+    check(
+      flasherUnit.helloHash === expectedBrewdialSha,
+      `flasher.js sha256Hex matches Node crypto SHA-256 (${flasherUnit.helloHash.slice(0, 12)}…)`
+    );
+    check(
+      flasherUnit.validOk && flasherUnit.badSchema && flasherUnit.badChip &&
+      flasherUnit.badPathTraversal && flasherUnit.badExternalUrl &&
+      flasherUnit.nvsOverlapBlocked && flasherUnit.nvsOverlapAllowedWithFlag,
+      'flasher.js validateManifest enforces schema, chipFamily, safe relative paths, and NVS non-overlap'
+    );
+    check(
+      flasherUnit.shaMismatchRejected,
+      'flasher.js downloadAndVerifyParts rejects corrupted binary with SHA-256 mismatch'
+    );
+    check(
+      flasherUnit.wrongChipRejected && flasherUnit.wrongChipDisconnected,
+      'flasher.js rejects non-ESP32-S3 chip and disconnects transport cleanly'
+    );
+
+    // End-to-end mocked installFirmware() UI progress + reboot + @BD probe -> #cardReady
+    const e2eFlash = await setupPage.evaluate(async (secretKey) => {
+      const { installFirmware } = await import('./js/setup.js');
+
+      const seenPcts = [];
+      let flashArgs = null;
+      let hardResetCalled = false;
+      let transportDisconnected = false;
+      let portOpenCount = 0;
+
+      // Mock SerialPort that answers @BD info once reopened after flash
+      let enqueueRx = null;
+      const mockPort = {
+        readable: null,
+        writable: null,
+        async open() {
+          portOpenCount++;
+          const enc = new TextEncoder();
+          this.readable = new ReadableStream({
+            start(controller) {
+              enqueueRx = (text) => controller.enqueue(enc.encode(text));
+            },
+          });
+          this.writable = new WritableStream({
+            write(chunk) {
+              const txt = new TextDecoder().decode(chunk);
+              if (txt.includes('"cmd":"info"') && enqueueRx) {
+                const reply = JSON.stringify({
+                  ok: true,
+                  cmd: 'info',
+                  app: 'brewdial',
+                  ver: '0.1.0',
+                  id: 'bd-mock1234',
+                  wifi: 'up',
+                  ssid: 'BrewLab',
+                  ip: '192.168.1.42',
+                  signal: 'up',
+                  heap: 163840,
+                  key: secretKey,
+                });
+                setTimeout(() => enqueueRx(`@BD ${reply}\n`), 5);
+              }
+            },
+          });
+        },
+        async setSignals() {},
+        async close() {
+          enqueueRx = null;
+        },
+      };
+
+      class MockTransport {
+        constructor(p) { this.device = p; }
+        async disconnect() { transportDisconnected = true; }
+      }
+
+      class MockESPLoader {
+        constructor(opts) {
+          this.terminal = opts.terminal;
+          this.chip = { CHIP_NAME: 'ESP32-S3' };
+        }
+        async main() {
+          this.terminal?.writeLine('Chip is ESP32-S3 (QFN56) (revision v0.2)');
+          return 'ESP32-S3 (QFN56) (revision v0.2)';
+        }
+        async writeFlash(opts) {
+          flashArgs = {
+            count: opts.fileArray.length,
+            allUint8: opts.fileArray.every((f) => f.data instanceof Uint8Array),
+            offsets: opts.fileArray.map((f) => f.address),
+            flashSize: opts.flashSize,
+            flashMode: opts.flashMode,
+            flashFreq: opts.flashFreq,
+            eraseAll: opts.eraseAll,
+            compress: opts.compress,
+          };
+          for (let i = 0; i < opts.fileArray.length; i++) {
+            const total = opts.fileArray[i].data.length;
+            opts.reportProgress(i, 0, total);
+            seenPcts.push(Number(document.getElementById('flashProgress')?.value || 0));
+            opts.reportProgress(i, Math.floor(total / 2), total);
+            seenPcts.push(Number(document.getElementById('flashProgress')?.value || 0));
+            opts.reportProgress(i, total, total);
+            seenPcts.push(Number(document.getElementById('flashProgress')?.value || 0));
+          }
+        }
+        async after(mode) {
+          if (mode === 'hard_reset') hardResetCalled = true;
+        }
+      }
+
+      await installFirmware({
+        portOverride: mockPort,
+        TransportClass: MockTransport,
+        ESPLoaderClass: MockESPLoader,
+        rebootWaitMs: 25,
+      });
+
+      const serLogText = document.getElementById('serLog')?.textContent || '';
+      return {
+        flashArgs,
+        hardResetCalled,
+        transportDisconnected,
+        portOpenCount,
+        minPct: Math.min(...seenPcts),
+        maxPct: Math.max(...seenPcts),
+        finalPct: Number(document.getElementById('flashProgress')?.value || 0),
+        readyVisible: !document.getElementById('cardReady')?.classList.contains('hidden'),
+        updateBtnVisible: !document.getElementById('btnUpdateFw')?.classList.contains('hidden'),
+        connText: document.getElementById('connText')?.textContent?.trim() || '',
+        serLogHasEsptool: serLogText.includes('[esptool]') && serLogText.includes('SHA-256 OK'),
+        serLogLeaksKey: serLogText.includes(secretKey),
+      };
+    }, TEST_KEY_1);
+
+    check(
+      e2eFlash.flashArgs &&
+      e2eFlash.flashArgs.count === 4 &&
+      e2eFlash.flashArgs.allUint8 &&
+      JSON.stringify(e2eFlash.flashArgs.offsets) === JSON.stringify([0, 0x8000, 0xe000, 0x10000]) &&
+      e2eFlash.flashArgs.flashSize === 'keep' &&
+      e2eFlash.flashArgs.flashMode === 'keep' &&
+      e2eFlash.flashArgs.flashFreq === 'keep' &&
+      e2eFlash.flashArgs.compress === true &&
+      e2eFlash.flashArgs.eraseAll === false,
+      `installFirmware passed 4 Uint8Array regions at [0x0, 0x8000, 0xe000, 0x10000] with compress=true & eraseAll=false`
+    );
+    check(
+      e2eFlash.hardResetCalled && e2eFlash.transportDisconnected && e2eFlash.portOpenCount === 1 &&
+      e2eFlash.minPct >= 20 && e2eFlash.maxPct >= 95 && e2eFlash.finalPct === 100,
+      `installFirmware drove progress (${e2eFlash.minPct}% -> ${e2eFlash.finalPct}%), hardReset, disconnected, and reopened port`
+    );
+    check(
+      e2eFlash.readyVisible && e2eFlash.updateBtnVisible && e2eFlash.connText.includes('bd-mock1234') &&
+      e2eFlash.serLogHasEsptool && !e2eFlash.serLogLeaksKey,
+      `installFirmware auto-probed straight to #cardReady ("${e2eFlash.connText}") with redacted #serLog`
+    );
+
+    // Click "Update / Switch Firmware" from #cardReady -> opens #cardFlash in update mode -> Back returns to #cardReady
+    await setupPage.click('#btnUpdateFw');
+    const updateModeState = await setupPage.evaluate(() => ({
+      flashVisible: !document.getElementById('cardFlash')?.classList.contains('hidden'),
+      heading: document.getElementById('flashHeading')?.textContent?.trim() || '',
+      installText: document.getElementById('btnInstallFw')?.textContent?.trim() || '',
+      backVisible: !document.getElementById('btnBackFromFlash')?.classList.contains('hidden'),
+    }));
+    check(
+      updateModeState.flashVisible && updateModeState.heading.includes('Update') &&
+      updateModeState.installText === 'Install BrewDial Firmware' && updateModeState.backVisible,
+      `#btnUpdateFw opened installer reusing connected port ("${updateModeState.heading}")`
+    );
+    await setupPage.click('#btnBackFromFlash');
+    const backToReady = await setupPage.isVisible('#cardReady');
+    check(backToReady, '#btnBackFromFlash returned cleanly to #cardReady');
+
+    // Cleanly disconnect mocked serial port before continuing QR checks
+    await setupPage.click('#btnDiscC');
 
     // Verify #btnRotateKey exists inside #cardReady and #serLog redaction handles pass & key safely
     const rotateKeyCheck = await setupPage.evaluate(() => {
@@ -941,6 +1378,27 @@ async function run() {
 
     const ovSetupReady = await hasNoHorizontalOverflow(setupPage);
     check(ovSetupReady.ok, `setup.html #cardReady has no horizontal overflow (${ovSetupReady.scrollWidth} <= ${ovSetupReady.innerWidth})`);
+
+    // 3. Mobile viewport overflow check on setup.html (390x844 dark)
+    const mobileSetupPage = await mobileCtx.newPage();
+    mobileSetupPage.on('pageerror', (err) => setupErrors.push(`mobile setup pageerror: ${err.message}`));
+    mobileSetupPage.on('console', (msg) => {
+      if (msg.type() === 'error') setupErrors.push(`mobile setup console.error: ${msg.text()}`);
+    });
+    mobileSetupPage.on('response', (res) => {
+      if (res.status() >= 400) setupBadResponses.push(`${res.status()} ${res.url()}`);
+    });
+    await mobileSetupPage.goto(`${baseUrl}/setup.html`, { waitUntil: 'networkidle' });
+    const ovMobConnect = await hasNoHorizontalOverflow(mobileSetupPage);
+    await mobileSetupPage.click('#btnOpenFlasher');
+    await mobileSetupPage.waitForSelector('#fwVariants .fw-variant', { timeout: 5000 });
+    await mobileSetupPage.check('#chkEraseAll');
+    const ovMobFlash = await hasNoHorizontalOverflow(mobileSetupPage);
+    check(
+      ovMobConnect.ok && ovMobFlash.ok,
+      `setup.html @ 390x844 has no horizontal overflow (connect: ${ovMobConnect.scrollWidth}<=${ovMobConnect.innerWidth}, flash: ${ovMobFlash.scrollWidth}<=${ovMobFlash.innerWidth})`
+    );
+    await mobileSetupPage.close();
 
     check(
       setupErrors.length === 0,

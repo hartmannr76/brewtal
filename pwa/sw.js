@@ -1,4 +1,4 @@
-const CACHE = 'brewdial-pwa-v3';
+const CACHE = 'brewdial-pwa-v4';
 const ASSETS = [
   './',
   './index.html',
@@ -9,12 +9,14 @@ const ASSETS = [
   './icon-192.png',
   './icon-512.png',
   './js/app.js',
+  './js/flasher.js',
   './js/mqtt.js',
   './js/qr.js',
   './js/setup.js',
   './js/store.js',
   './js/transport.js',
   './js/wire_v1.js',
+  './vendor/esptool-js/bundle.js',
 ];
 
 self.addEventListener('install', (event) => {
@@ -39,6 +41,8 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== location.origin) return;
   const scopePath = new URL(self.registration.scope).pathname;
   if (!url.pathname.startsWith(scopePath)) return;
+  // Never cache firmware manifests or multi-MB ESP32 .bin binaries in SW storage.
+  if (url.pathname.includes('/firmware/')) return;
 
   const isNav = event.request.mode === 'navigate';
   const cacheKey = isNav ? new URL(url.pathname, url.origin).href : event.request;
