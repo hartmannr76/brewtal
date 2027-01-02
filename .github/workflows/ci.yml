@@ -39,6 +39,7 @@ jobs:
               - 'proto/**'
               - 'sim/**'
               - 'test/**'
+              - 'third_party/**'
               - 'tools/**'
               - 'bench/**'
               - 'platformio.ini'
@@ -139,6 +140,15 @@ jobs:
 
       - name: Build crowpanel21_bench
         run: pio run -e crowpanel21_bench
+
+      - name: Build controller_devkit_webrtc
+        run: pio run -e controller_devkit_webrtc
+
+      - name: Build controller_devkit_webrtc_ds18b20
+        run: pio run -e controller_devkit_webrtc_ds18b20
+
+      - name: Build controller_devkit_webrtc_pt100
+        run: pio run -e controller_devkit_webrtc_pt100
 
   pr-gate:
     name: PR Gate
